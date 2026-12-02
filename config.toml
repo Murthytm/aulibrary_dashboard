@@ -8,4 +8,4 @@ textColor = "#0B2545"
 font = "sans serif"
 
 [client]
-toolbarMode = "minimal"
+toolbarMode = "viewer"
