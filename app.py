@@ -18,7 +18,7 @@ from plotly.subplots import make_subplots
 # =====================================================================
 st.set_page_config(
     page_title="Central Library — Usage Statistics | Alliance University",
-    page_icon="📚",
+    page_icon=None,
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -41,7 +41,15 @@ st.markdown(
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 html, body, [class*="css"], .stMarkdown, button, input {{ font-family: 'Inter', 'Segoe UI', sans-serif; }}
 .block-container {{ padding-top: 1.2rem; padding-bottom: 3rem; max-width: 1560px; }}
-#MainMenu, footer {{ visibility: hidden; }}
+/* ---------- Hide Streamlit chrome (menu, deploy, Manage app, footer, badges) ---------- */
+#MainMenu, footer, header [data-testid="stToolbar"], [data-testid="stToolbar"],
+[data-testid="stDecoration"], [data-testid="stStatusWidget"], [data-testid="stAppDeployButton"],
+.stDeployButton, [data-testid="manage-app-button"], [class*="viewerBadge"], [class*="_profileContainer"],
+[class*="StyledThemeBadge"], a[href*="streamlit.io/cloud"], iframe[title*="streamlit_badge"] {{
+    display: none !important; visibility: hidden !important; height: 0 !important;
+}}
+/* keep header only as a transparent strip so the sidebar toggle still works */
+[data-testid="stHeader"] {{ background: transparent !important; height: 2.2rem; }}
 
 /* ---------- Hero banner ---------- */
 .hero {{
