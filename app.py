@@ -899,104 +899,10 @@ def get_admin_password() -> str:
     return os.environ.get("ADMIN_PASSWORD", "")
 
 
-# =====================================================================
-# 6. PUBLIC DASHBOARD
-# =====================================================================
-def dashboard_page():
-    site_header("dashboard")
-    data = get_data()
-    if not data:
-        st.markdown(
-            hero_html("Alliance University", "Central Library Usage Statistics",
-                      "Footfall, circulation, e-resource usage and membership at a glance."),
-            unsafe_allow_html=True,
-        )
-        st.info("The dashboard is being updated. Please check back shortly.")
-        st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
-        return
 
-    ff_df = add_cycle_columns(data["footfall"]) if not data["footfall"].empty else pd.DataFrame()
-    tr_df = add_cycle_columns(data["transactions"]) if not data["transactions"].empty else pd.DataFrame()
-    us_df = add_cycle_columns(data["total_usage"]) if not data["total_usage"].empty else pd.DataFrame()
-    st_df = data["students"].copy()
 
-    sidebar_title("Filters")
-    cycle = st.sidebar.selectbox("Year type", list(CYCLES))
-    cycle_col = CYCLES[cycle][0]
-    cycle_name = cycle.split(" (")[0]
 
-    available_years = sorted(set().union(*[set(d[cycle_col]) for d in (ff_df, tr_df, us_df) if not d.empty]))
-    selected_years = st.sidebar.multiselect(cycle_name, available_years, placeholder="All years", key=f"f_year_{cycle_col}")
-
-    quarters = quarter_map(cycle)
-    selected_quarters = st.sidebar.multiselect("Quarter", list(quarters), placeholder="All quarters", key=f"f_quarter_{cycle_col}")
-    month_options = [m for q, ms in quarters.items() if not selected_quarters or q in selected_quarters for m in ms]
-    month_key = f"f_month_{cycle_col}"
-    if month_key in st.session_state:
-        st.session_state[month_key] = [m for m in st.session_state[month_key] if m in month_options]
-    selected_months = st.sidebar.multiselect("Month", month_options, placeholder="All months", key=month_key)
-    months = [m for m in month_options if not selected_months or m in selected_months]
-
-    ff_df, tr_df, us_df = (filter_time(d, cycle_col, selected_years, months) for d in (ff_df, tr_df, us_df))
-
-    frames = {"footfall": ff_df, "transactions": tr_df, "total_usage": us_df, "students": st_df}
-    picks = {}
-    for column, label, key in [("School_Name", "School / Institute", "f_school"),
-                               ("Patron_Category", "Patron type", "f_patron"),
-                               ("Gender", "Gender", "f_gender")]:
-        options = sorted(set().union(*[set(data[k][column].dropna().astype(str)) for k in DATASETS if column in data[k].columns]))
-        if not options:
-            continue
-        picks[column] = st.sidebar.multiselect(label, options, placeholder="All", key=key)
-        if picks[column]:
-            frames = {k: filter_values(d, column, picks[column]) for k, d in frames.items()}
-    ff_df, tr_df, us_df, st_df = (frames[k] for k in DATASETS)
-
-    st.sidebar.button("Reset filters", on_click=reset_filters, **STRETCH)
-    st.sidebar.divider()
-    st.sidebar.caption(f"Last updated: {last_updated_text()}")
-    st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
-
-    st.markdown(
-        hero_html("Alliance University", "Central Library Usage Statistics",
-                  "Footfall, circulation, e-resource usage and membership at a glance."),
-        unsafe_allow_html=True,
-    )
-
-    # Sticky filter strip: displays ONLY what is actively selected in the sidebar
-    active_filters = [("Cycle", [cycle_name])]
-    if selected_years:
-        active_filters.append((cycle_name, selected_years))
-    if selected_quarters:
-        active_filters.append(("Quarter", selected_quarters))
-    if selected_months:
-        active_filters.append(("Month", selected_months))
-    if picks.get("School_Name"):
-        active_filters.append(("School", picks["School_Name"]))
-    if picks.get("Patron_Category"):
-        active_filters.append(("Patron", picks["Patron_Category"]))
-    if picks.get("Gender"):
-        active_filters.append(("Gender", picks["Gender"]))
-    render_sticky_filter_bar(active_filters)
-
-    kpi_row(
-        [
-            ("Total footfall", n(ff_df["Footfall"].sum()) if not ff_df.empty else "—", "Library visits recorded", AU_MAROON),
-            ("Circulation", n(tr_df["TOTAL"].sum()) if not tr_df.empty else "—", "Issues + returns + renewals", AU_TEAL),
-            ("Online & physical usage", n(us_df["Total_Usage"].sum()) if not us_df.empty else "—", "Resource interactions", AU_GOLD),
-            (
-                "Enrolled students",
-                n(len(st_df)) if not st_df.empty else "—",
-                f"{(st_df['Membership Status'] == 'Member').mean() * 100:.1f}% are library members" if not st_df.empty else "",
-                AU_NAVY,
-            ),
-        ]
-    )
-    st.write("")
-
-    tab_ov, tab_ff, tab_tr, tab_us, tab_st = st.tabs(
-        ["Overview", "Footfall", "Circulation", "Online vs. Physical Usage", "Membership & Face Reg"]
-    )
+    
 
     # =====================================================================
     # TAB 0 — OVERVIEW
