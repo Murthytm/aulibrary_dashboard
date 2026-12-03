@@ -44,7 +44,9 @@ st.markdown(
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 html, body, [class*="css"], .stMarkdown, button, input {{ font-family: 'Inter', 'Segoe UI', sans-serif; }}
-.block-container {{ padding-top: 1.2rem; padding-bottom: 3rem; max-width: 1560px; }}
+.block-container, [data-testid="stMainBlockContainer"] {{
+    padding: 1rem clamp(.75rem, 2.2vw, 2.5rem) 3rem !important; max-width: 100% !important; width: 100%;
+}}
 /* ---------- Hide Streamlit chrome (menu, deploy, Manage app, footer, badges) ---------- */
 #MainMenu, footer, header [data-testid="stToolbar"], [data-testid="stToolbar"],
 [data-testid="stDecoration"], [data-testid="stStatusWidget"], [data-testid="stAppDeployButton"],
@@ -76,6 +78,21 @@ html, body, [class*="css"], .stMarkdown, button, input {{ font-family: 'Inter', 
     display: inline-block; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.25);
     color: #fff; padding: 4px 12px; border-radius: 999px; font-size: .78rem; font-weight: 500; margin-right: 8px;
 }}
+
+/* ---------- Header: logo + title ---------- */
+.hero-inner {{ display: flex; align-items: center; gap: 22px; position: relative; z-index: 1; flex-wrap: wrap; }}
+.logo-tile {{
+    flex: 0 0 auto; background: #fff; border-radius: 16px; height: 84px; min-width: 84px; padding: 8px 12px;
+    display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 18px rgba(0,0,0,.18);
+}}
+.logo-tile img {{ max-height: 66px; max-width: 190px; width: auto; height: auto; object-fit: contain; display: block; }}
+.logo-mono {{ color: {NAVY}; font-weight: 800; font-size: 1.9rem; letter-spacing: .04em; line-height: 1; text-align: center; }}
+.logo-mono small {{ display: block; height: 4px; width: 60%; margin: 6px auto 0; border-radius: 4px; background: {GOLD}; }}
+.hero-text {{ flex: 1 1 280px; min-width: 0; position: relative; z-index: 1; }}
+.brand-logo {{ background: #fff; border: 1px solid {GRID}; border-radius: 12px; padding: 6px 10px; margin-bottom: 10px;
+    display: inline-flex; align-items: center; }}
+.brand-logo img {{ max-height: 44px; max-width: 170px; width: auto; display: block; }}
+.brand-logo .logo-mono {{ font-size: 1.15rem; }}
 
 /* ---------- Admin console variant ---------- */
 .hero.admin {{ background: linear-gradient(120deg, #0F172A 0%, #1E293B 55%, #334155 100%); }}
@@ -114,6 +131,26 @@ html, body, [class*="css"], .stMarkdown, button, input {{ font-family: 'Inter', 
 .stTabs [data-baseweb="tab"] {{ height: 46px; padding: 0 18px; font-weight: 600; color: {SLATE}; border-radius: 10px 10px 0 0; }}
 .stTabs [aria-selected="true"] {{ color: {BLUE}; }}
 
+/* ---------- Responsive ---------- */
+.stTabs [data-baseweb="tab-list"] {{ overflow-x: auto; scrollbar-width: thin; }}
+@media (max-width: 1100px) {{
+    [data-testid="stHorizontalBlock"] {{ flex-wrap: wrap !important; row-gap: .75rem; }}
+    [data-testid="stColumn"], div[data-testid="column"] {{ flex: 1 1 calc(50% - 1rem) !important; min-width: calc(50% - 1rem) !important; }}
+    .hero .title {{ font-size: 1.6rem; }}
+}}
+@media (max-width: 640px) {{
+    [data-testid="stColumn"], div[data-testid="column"] {{ flex: 1 1 100% !important; min-width: 100% !important; }}
+    .hero {{ padding: 18px 16px; border-radius: 14px; }}
+    .hero .title {{ font-size: 1.3rem; }}
+    .hero .sub {{ font-size: .85rem; }}
+    .hero-inner {{ gap: 14px; }}
+    .logo-tile {{ height: 64px; min-width: 64px; padding: 6px 10px; border-radius: 12px; }}
+    .logo-tile img {{ max-height: 48px; max-width: 140px; }}
+    .logo-mono {{ font-size: 1.4rem; }}
+    .kpi-value {{ font-size: 1.5rem; }}
+    .stTabs [data-baseweb="tab"] {{ padding: 0 12px; height: 42px; }}
+}}
+
 /* ---------- Sidebar brand ---------- */
 .brand {{ padding: 4px 0 14px; border-bottom: 1px solid {GRID}; margin-bottom: 12px; }}
 .brand .b1 {{ color: {NAVY}; font-weight: 700; font-size: 1.05rem; line-height: 1.25; }}
@@ -137,7 +174,7 @@ def _version_tuple(v: str) -> tuple:
 
 # Newer Streamlit replaced use_container_width with width="stretch"
 _NEW_WIDTH_API = _version_tuple(st.__version__) >= (1, 50)
-PLOT_CONFIG = {"displaylogo": False, "modeBarButtonsToRemove": ["lasso2d", "select2d"]}
+PLOT_CONFIG = {"responsive": True, "displaylogo": False, "modeBarButtonsToRemove": ["lasso2d", "select2d"]}
 
 
 def show_chart(fig: go.Figure, key: str) -> None:
@@ -262,17 +299,44 @@ def donut_chart(labels, values, key, center_text="", colors=None, height=340):
     show_chart(fig, key)
 
 
+def _logo_data_uri():
+    """Logo from assets/logo.(png|jpg|jpeg|svg|webp) next to app.py, or `logo_url` in Secrets."""
+    url = _secret("logo_url", "")
+    if url:
+        return str(url)
+    import base64
+    try:
+        base = Path(__file__).parent
+    except NameError:
+        base = Path.cwd()
+    mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml", ".webp": "image/webp"}
+    for folder in (base / "assets", base):
+        for ext, mt in mime.items():
+            f = folder / f"logo{ext}"
+            if f.is_file():
+                return f"data:{mt};base64," + base64.b64encode(f.read_bytes()).decode()
+    return None
+
+
+def logo_html(css_class: str = "logo-tile") -> str:
+    uri = _logo_data_uri()
+    inner = (f'<img src="{uri}" alt="Alliance University logo">' if uri
+             else '<div class="logo-mono">AU<small></small></div>')
+    return f'<div class="{css_class}">{inner}</div>'
+
+
 def hero_html(eyebrow: str, title: str, sub: str, pills=(), admin: bool = False) -> str:
     pills_html = "".join(f'<span class="pill">{p}</span>' for p in pills)
     cls = "hero admin" if admin else "hero"
-    return (f'<div class="{cls}"><div class="eyebrow">{eyebrow}</div><div class="title">{title}</div>'
-            f'<p class="sub">{sub}</p>{pills_html}</div>')
+    return (f'<div class="{cls}"><div class="hero-inner">{logo_html()}'
+            f'<div class="hero-text"><div class="eyebrow">{eyebrow}</div><div class="title">{title}</div>'
+            f'<p class="sub">{sub}</p>{pills_html}</div></div></div>')
 
 
 def sidebar_brand(admin: bool = False) -> None:
     badge = '<div class="admin-badge">Admin console</div>' if admin else ""
     st.sidebar.markdown(
-        '<div class="brand"><div class="b1">Alliance University<br>Central Library</div>'
+        f'<div class="brand">{logo_html("brand-logo")}<div class="b1">Alliance University<br>Central Library</div>'
         f'<div class="b2">Usage Statistics Dashboard</div>{badge}</div>',
         unsafe_allow_html=True,
     )
@@ -724,7 +788,7 @@ def dashboard_page():
     data = get_data()
     if not data:
         st.markdown(
-            hero_html("Alliance University", "Central Library — Usage Statistics",
+            hero_html("Alliance University", "Central Library Usage Statistics",
                       "Footfall, circulation, e-resource usage and membership at a glance."),
             unsafe_allow_html=True,
         )
@@ -789,7 +853,7 @@ def dashboard_page():
     school_label = "All schools" if not selected_schools else f"{len(selected_schools)} school(s) selected"
 
     st.markdown(
-        hero_html("Alliance University", "Central Library — Usage Statistics",
+        hero_html("Alliance University", "Central Library Usage Statistics",
                   "Footfall, circulation, e-resource usage and membership at a glance.",
                   pills=[cycle_name, period_label, school_label]),
         unsafe_allow_html=True,
