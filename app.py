@@ -352,7 +352,7 @@ def _logo_data_uri():
 
 def logo_html(css_class: str = "site-logo") -> str:
     uri = _logo_data_uri()
-    inner = (f'<img src="{uri}" alt="Alliance University logo">' if uri
+    inner = (f'<img src="https://aulibrary.alliance.edu.in/web/sites/default/files/aulogonaac.png" alt="Alliance University logo">' if uri
              else '<div class="logo-mono">AU<small></small></div>')
     return f'<div class="{css_class}">{inner}</div>'
 
