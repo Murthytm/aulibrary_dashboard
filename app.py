@@ -1,11 +1,12 @@
 """
 Alliance University Central Library — Usage Statistics Dashboard
-Redesigned: modern theme, interactive Plotly charts, insight cards, YoY analysis.
+Website-style header, fixed filter panel, interactive Plotly charts, insight cards, YoY analysis.
 
 Requires: streamlit>=1.36, plotly>=5.20, pandas, openpyxl
 """
 from io import BytesIO
 import hmac
+import html
 import os
 import re
 import time
@@ -54,14 +55,50 @@ html, body, [class*="css"], .stMarkdown, button, input {{ font-family: 'Inter', 
 [class*="StyledThemeBadge"], a[href*="streamlit.io/cloud"], iframe[title*="streamlit_badge"] {{
     display: none !important; visibility: hidden !important; height: 0 !important;
 }}
-/* keep header only as a transparent strip so the sidebar toggle still works */
-[data-testid="stHeader"] {{ background: transparent !important; height: 2.2rem; }}
+[data-testid="stHeader"] {{ display: none !important; }}
 
-/* ---------- Hero banner ---------- */
+/* ---------- Full-width website header ---------- */
+.site-header {{
+    position: fixed; top: 0; left: 0; right: 0; height: 76px; z-index: 999999;
+    display: flex; align-items: center; justify-content: space-between; gap: 18px;
+    padding: 0 28px; background: #fff; border-bottom: 4px solid {GOLD};
+    box-shadow: 0 2px 14px rgba(11,37,69,.10);
+}}
+.site-brand {{ display: flex; align-items: center; gap: 14px; min-width: 0; }}
+.site-logo {{ display: flex; align-items: center; }}
+.site-logo img {{ max-height: 52px; max-width: 190px; width: auto; display: block; }}
+.site-logo .logo-mono {{ font-size: 1.5rem; }}
+.site-name {{ border-left: 1px solid {GRID}; padding-left: 14px; min-width: 0; }}
+.site-name b {{ display: block; color: {NAVY}; font-size: 1.12rem; line-height: 1.25; }}
+.site-name span {{ display: block; color: {SLATE}; font-size: .8rem; }}
+.site-nav {{ display: flex; gap: 6px; flex: 0 0 auto; }}
+.site-nav a, .site-nav a:visited {{ color: {NAVY} !important; text-decoration: none !important; font-weight: 600;
+    font-size: .9rem; padding: 9px 16px; border-radius: 8px; }}
+.site-nav a:hover {{ background: #EEF3FA; }}
+.site-nav a.active {{ background: {NAVY}; color: #fff !important; }}
+
+/* app body starts below the header */
+[data-testid="stAppViewContainer"] {{ top: 76px !important; }}
+
+/* ---------- Fixed left panel: always open, no hide / show control ---------- */
+[data-testid="stSidebarCollapseButton"], [data-testid="stSidebarCollapsedControl"],
+[data-testid="collapsedControl"], [data-testid="stExpandSidebarButton"],
+[data-testid="stSidebarResizeHandle"] {{ display: none !important; }}
+section[data-testid="stSidebar"] {{
+    display: block !important; visibility: visible !important; transform: none !important;
+    margin-left: 0 !important; left: 0 !important; width: 300px !important; min-width: 300px !important;
+    max-width: 300px !important; height: 100% !important; background: #F8FAFD; border-right: 1px solid {GRID};
+}}
+section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
+[data-testid="stSidebarHeader"] {{ height: .75rem !important; min-height: 0 !important; padding: 0 !important; }}
+[data-testid="stSidebarUserContent"] {{ padding-top: .5rem !important; }}
+.side-title {{ color: {NAVY}; font-weight: 700; font-size: 1.05rem; padding-bottom: 10px; border-bottom: 2px solid {GOLD}; }}
+
+/* ---------- Page banner (edge to edge) ---------- */
 .hero {{
     background: linear-gradient(120deg, {NAVY} 0%, #13407A 55%, {BLUE} 100%);
-    border-radius: 18px; padding: 26px 32px; margin-bottom: 18px;
-    position: relative; overflow: hidden; color: #fff;
+    margin: -1rem calc(-1 * clamp(.75rem, 2.2vw, 2.5rem)) 18px;
+    padding: 34px clamp(.75rem, 2.2vw, 2.5rem); position: relative; overflow: hidden; color: #fff;
 }}
 .hero:after {{
     content: ""; position: absolute; right: -70px; top: -80px; width: 280px; height: 280px;
@@ -72,27 +109,17 @@ html, body, [class*="css"], .stMarkdown, button, input {{ font-family: 'Inter', 
     border-radius: 50%; background: rgba(255,255,255,.06);
 }}
 .hero .eyebrow {{ font-size: .78rem; letter-spacing: .14em; text-transform: uppercase; color: #F3D27A; font-weight: 600; }}
-.hero .title {{ font-size: 1.9rem; font-weight: 700; letter-spacing: -.01em; margin: 4px 0 2px; line-height: 1.2; }}
+.hero .title {{ font-size: 2.1rem; font-weight: 700; letter-spacing: -.01em; margin: 4px 0 2px; line-height: 1.2; }}
 .hero .sub {{ color: #C9D8EC; font-size: .95rem; margin: 0 0 12px; }}
 .pill {{
     display: inline-block; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.25);
-    color: #fff; padding: 4px 12px; border-radius: 999px; font-size: .78rem; font-weight: 500; margin-right: 8px;
+    color: #fff; padding: 4px 12px; border-radius: 999px; font-size: .78rem; font-weight: 500; margin: 0 8px 4px 0;
 }}
 
-/* ---------- Header: logo + title ---------- */
-.hero-inner {{ display: flex; align-items: center; gap: 22px; position: relative; z-index: 1; flex-wrap: wrap; }}
-.logo-tile {{
-    flex: 0 0 auto; background: #fff; border-radius: 16px; height: 84px; min-width: 84px; padding: 8px 12px;
-    display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 18px rgba(0,0,0,.18);
-}}
-.logo-tile img {{ max-height: 66px; max-width: 190px; width: auto; height: auto; object-fit: contain; display: block; }}
-.logo-mono {{ color: {NAVY}; font-weight: 800; font-size: 1.9rem; letter-spacing: .04em; line-height: 1; text-align: center; }}
+/* ---------- Banner text & logo mark ---------- */
+.hero-text {{ position: relative; z-index: 1; min-width: 0; }}
+.logo-mono {{ color: {NAVY}; font-weight: 800; letter-spacing: .04em; line-height: 1; text-align: center; }}
 .logo-mono small {{ display: block; height: 4px; width: 60%; margin: 6px auto 0; border-radius: 4px; background: {GOLD}; }}
-.hero-text {{ flex: 1 1 280px; min-width: 0; position: relative; z-index: 1; }}
-.brand-logo {{ background: #fff; border: 1px solid {GRID}; border-radius: 12px; padding: 6px 10px; margin-bottom: 10px;
-    display: inline-flex; align-items: center; }}
-.brand-logo img {{ max-height: 44px; max-width: 170px; width: auto; display: block; }}
-.brand-logo .logo-mono {{ font-size: 1.15rem; }}
 
 /* ---------- Admin console variant ---------- */
 .hero.admin {{ background: linear-gradient(120deg, #0F172A 0%, #1E293B 55%, #334155 100%); }}
@@ -140,21 +167,26 @@ html, body, [class*="css"], .stMarkdown, button, input {{ font-family: 'Inter', 
 }}
 @media (max-width: 640px) {{
     [data-testid="stColumn"], div[data-testid="column"] {{ flex: 1 1 100% !important; min-width: 100% !important; }}
-    .hero {{ padding: 18px 16px; border-radius: 14px; }}
-    .hero .title {{ font-size: 1.3rem; }}
+    .hero {{ padding-top: 20px; padding-bottom: 20px; }}
+    .hero .title {{ font-size: 1.35rem; }}
     .hero .sub {{ font-size: .85rem; }}
-    .hero-inner {{ gap: 14px; }}
-    .logo-tile {{ height: 64px; min-width: 64px; padding: 6px 10px; border-radius: 12px; }}
-    .logo-tile img {{ max-height: 48px; max-width: 140px; }}
-    .logo-mono {{ font-size: 1.4rem; }}
     .kpi-value {{ font-size: 1.5rem; }}
     .stTabs [data-baseweb="tab"] {{ padding: 0 12px; height: 42px; }}
 }}
+/* phones: the panel stays visible, stacked above the content */
+@media (max-width: 767px) {{
+    .site-header {{ padding: 0 12px; gap: 8px; }}
+    .site-name {{ display: none; }}
+    .site-logo img {{ max-width: 120px; }}
+    .site-nav a {{ padding: 8px 9px; font-size: .78rem; }}
+    [data-testid="stAppViewContainer"] {{ flex-direction: column !important; }}
+    section[data-testid="stSidebar"] {{
+        position: relative !important; top: 0 !important; width: 100% !important; min-width: 100% !important;
+        max-width: 100% !important; height: 38vh !important; flex: 0 0 38vh !important;
+        border-right: 0; border-bottom: 3px solid {GOLD};
+    }}
+}}
 
-/* ---------- Sidebar brand ---------- */
-.brand {{ padding: 4px 0 14px; border-bottom: 1px solid {GRID}; margin-bottom: 12px; }}
-.brand .b1 {{ color: {NAVY}; font-weight: 700; font-size: 1.05rem; line-height: 1.25; }}
-.brand .b2 {{ color: {SLATE}; font-size: .78rem; }}
 </style>
 """,
     unsafe_allow_html=True,
@@ -318,28 +350,37 @@ def _logo_data_uri():
     return None
 
 
-def logo_html(css_class: str = "logo-tile") -> str:
+def logo_html(css_class: str = "site-logo") -> str:
     uri = _logo_data_uri()
     inner = (f'<img src="{uri}" alt="Alliance University logo">' if uri
              else '<div class="logo-mono">AU<small></small></div>')
     return f'<div class="{css_class}">{inner}</div>'
 
 
-def hero_html(eyebrow: str, title: str, sub: str, pills=(), admin: bool = False) -> str:
-    pills_html = "".join(f'<span class="pill">{p}</span>' for p in pills)
-    cls = "hero admin" if admin else "hero"
-    return (f'<div class="{cls}"><div class="hero-inner">{logo_html()}'
-            f'<div class="hero-text"><div class="eyebrow">{eyebrow}</div><div class="title">{title}</div>'
-            f'<p class="sub">{sub}</p>{pills_html}</div></div></div>')
-
-
-def sidebar_brand(admin: bool = False) -> None:
-    badge = '<div class="admin-badge">Admin console</div>' if admin else ""
-    st.sidebar.markdown(
-        f'<div class="brand">{logo_html("brand-logo")}<div class="b1">Alliance University<br>Central Library</div>'
-        f'<div class="b2">Usage Statistics Dashboard</div>{badge}</div>',
+def site_header(active: str) -> None:
+    """Fixed, full-width website header with navigation."""
+    website = _secret("website_url", "https://www.alliance.edu.in")
+    on = lambda key: ' class="active"' if key == active else ""
+    st.markdown(
+        f'<div class="site-header"><div class="site-brand">{logo_html()}'
+        f'<div class="site-name"><b>Alliance University Central Library</b><span>Usage Statistics Portal</span></div></div>'
+        f'<div class="site-nav"><a href="./" target="_self"{on("dashboard")}>Dashboard</a>'
+        f'<a href="admin" target="_self"{on("admin")}>Admin</a>'
+        f'<a href="{website}" target="_blank" rel="noopener">University website</a></div></div>',
         unsafe_allow_html=True,
     )
+
+
+def hero_html(eyebrow: str, title: str, sub: str, pills=(), admin: bool = False) -> str:
+    pills_html = "".join(f'<span class="pill">{html.escape(str(p))}</span>' for p in pills)
+    cls = "hero admin" if admin else "hero"
+    return (f'<div class="{cls}"><div class="hero-text"><div class="eyebrow">{eyebrow}</div>'
+            f'<div class="title">{title}</div><p class="sub">{sub}</p>{pills_html}</div></div>')
+
+
+def sidebar_title(text: str, admin: bool = False) -> None:
+    badge = '<div class="admin-badge">Admin console</div>' if admin else ""
+    st.sidebar.markdown(f'<div class="side-title">{text}</div>{badge}', unsafe_allow_html=True)
 
 
 STRETCH = {"width": "stretch"} if _NEW_WIDTH_API else {"use_container_width": True}
@@ -348,6 +389,31 @@ STRETCH = {"width": "stretch"} if _NEW_WIDTH_API else {"use_container_width": Tr
 # =====================================================================
 # 3. FILE CLASSIFICATION, PARSING & PERIOD HELPERS
 # =====================================================================
+# Header spellings accepted for the filter columns (compared without case, spaces or punctuation)
+COLUMN_ALIASES = {
+    "School_Name": ("schoolname", "school", "schoolinstitute", "institute", "institutename"),
+    "Patron_Category": ("patroncategory", "patrontype", "patroncategorytype"),
+    "Gender": ("gender", "sex"),
+}
+
+
+def normalise_columns(df: pd.DataFrame) -> pd.DataFrame:
+    for target, aliases in COLUMN_ALIASES.items():
+        if target not in df.columns:
+            for c in df.columns:
+                if re.sub(r"[^a-z]", "", c.lower()) in aliases:
+                    df = df.rename(columns={c: target})
+                    break
+    for col in COLUMN_ALIASES:
+        if col in df.columns:
+            v = df[col].fillna("").astype(str).str.strip()
+            v = v.mask(v.str.lower().isin(["", "nan", "none", "-"]), "Not specified")
+            if col == "Gender":
+                v = v.str.title().replace({"M": "Male", "F": "Female", "O": "Other", "Not Specified": "Not specified"})
+            df[col] = v
+    return df
+
+
 def classify_and_parse(uploaded_files) -> dict:
     footfall_list, trans_list, usage_list, student_list, unrecognized = [], [], [], [], []
 
@@ -364,6 +430,7 @@ def classify_and_parse(uploaded_files) -> dict:
             df = xl.parse(sheet)
             df = df.loc[:, ~df.columns.astype(str).str.startswith("Unnamed:")]
             df.columns = [c.strip() for c in df.columns.astype(str)]
+            df = normalise_columns(df)
             cols = set(df.columns)
             df["_Source_File"] = fname
             df["_Source_Sheet"] = str(sheet)
@@ -400,7 +467,13 @@ def classify_and_parse(uploaded_files) -> dict:
                 unrecognized.append(f"{fname} -> {sheet}")
 
     def cat(lst):
-        return pd.concat(lst, ignore_index=True) if lst else pd.DataFrame()
+        if not lst:
+            return pd.DataFrame()
+        out = pd.concat(lst, ignore_index=True)
+        for col in COLUMN_ALIASES:  # sheets that lack the column
+            if col in out.columns:
+                out[col] = out[col].fillna("Not specified")
+        return out
 
     return {
         "footfall": cat(footfall_list),
@@ -432,6 +505,39 @@ def month_order_labels(cycle: str) -> list:
     else:
         order = list(range(1, 13))
     return [pd.Timestamp(2026, m, 1).strftime("%b") for m in order]
+
+
+CYCLES = {
+    "Academic Year (Jul–Jun)": ("Academic_Year", 7),
+    "Financial Year (Apr–Mar)": ("Financial_Year", 4),
+    "Calendar Year (Jan–Dec)": ("Calendar_Year", 1),
+}
+
+
+def quarter_map(cycle: str) -> dict:
+    """{'Q1 (Jul–Sep)': ['Jul', 'Aug', 'Sep'], ...} in the order of the chosen year type."""
+    months = month_order_labels(cycle)
+    return {f"Q{i + 1} ({months[i * 3]}–{months[i * 3 + 2]})": months[i * 3:i * 3 + 3] for i in range(4)}
+
+
+def filter_time(df: pd.DataFrame, cycle_col: str, years: list, months: list) -> pd.DataFrame:
+    if df.empty:
+        return df
+    if years:
+        df = df[df[cycle_col].isin(years)]
+    return df[df["MonthName"].isin(months)]
+
+
+def filter_values(df: pd.DataFrame, column: str, selected: list) -> pd.DataFrame:
+    if selected and column in df.columns:
+        return df[df[column].isin(selected)]
+    return df
+
+
+def reset_filters() -> None:
+    for k in list(st.session_state.keys()):
+        if str(k).startswith("f_"):
+            st.session_state[k] = []
 
 
 def summarise_students(df: pd.DataFrame, by: str) -> pd.DataFrame:
@@ -749,16 +855,18 @@ def build_summary_workbook(data, cycle_col: str, periods: list) -> bytes:
     buf = BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         if not ff.empty:
-            ff.groupby(keys(ff, ["School_Name", "Patron_Category"]), dropna=False)["Footfall"].sum().reset_index().to_excel(
+            ff.groupby(keys(ff, ["School_Name", "Patron_Category", "Gender"]), dropna=False)["Footfall"].sum().reset_index().to_excel(
                 writer, index=False, sheet_name="Footfall_Summary")
         if not tr.empty:
-            tr.groupby(keys(tr, ["School_Name", "Patron_Category"]), dropna=False)[["Checkout", "Checkin", "Renewal", "TOTAL"]].sum().reset_index().to_excel(
+            tr.groupby(keys(tr, ["School_Name", "Patron_Category", "Gender"]), dropna=False)[["Checkout", "Checkin", "Renewal", "TOTAL"]].sum().reset_index().to_excel(
                 writer, index=False, sheet_name="Transactions_Summary")
         if not us.empty:
             us.groupby([cycle_col, "Usage Category", "Usage_Type"], dropna=False)["Total_Usage"].sum().reset_index().to_excel(
                 writer, index=False, sheet_name="Usage_Summary")
         if not stu.empty:
             summarise_students(stu, "School_Name").to_excel(writer, index=False, sheet_name="Student_Summary")
+            if "Gender" in stu.columns:
+                summarise_students(stu, "Gender").to_excel(writer, index=False, sheet_name="Student_Gender_Summary")
         if not writer.sheets:
             pd.DataFrame({"Note": ["No data available"]}).to_excel(writer, index=False, sheet_name="Empty")
     return buf.getvalue()
@@ -784,7 +892,7 @@ def get_admin_password() -> str:
 # 6. PUBLIC DASHBOARD  (what everyone sees)
 # =====================================================================
 def dashboard_page():
-    sidebar_brand()
+    site_header("dashboard")
     data = get_data()
     if not data:
         st.markdown(
@@ -796,68 +904,77 @@ def dashboard_page():
         st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
         return
 
-    st.sidebar.header("Reporting cycle & filters")
-    cycle = st.sidebar.radio(
-        "Reporting cycle",
-        ["Academic Year (Jul–Jun)", "Financial Year (Apr–Mar)", "Calendar Year (Jan–Dec)"],
-    )
-    cycle_col = "Academic_Year" if cycle.startswith("Academic") else ("Financial_Year" if cycle.startswith("Financial") else "Calendar_Year")
-    cycle_name = cycle.split(" (")[0]
-
     ff_df = add_cycle_columns(data["footfall"]) if not data["footfall"].empty else pd.DataFrame()
     tr_df = add_cycle_columns(data["transactions"]) if not data["transactions"].empty else pd.DataFrame()
     us_df = add_cycle_columns(data["total_usage"]) if not data["total_usage"].empty else pd.DataFrame()
     st_df = data["students"].copy()
 
-    available_periods = sorted(
-        set(ff_df[cycle_col].unique() if not ff_df.empty else [])
-        | set(tr_df[cycle_col].unique() if not tr_df.empty else [])
-        | set(us_df[cycle_col].unique() if not us_df.empty else [])
-    )
-    selected_periods = st.sidebar.multiselect(f"Select {cycle_name}", available_periods, default=available_periods)
+    sidebar_title("Filters")
+    cycle = st.sidebar.selectbox("Year type", list(CYCLES))
+    cycle_col = CYCLES[cycle][0]
+    cycle_name = cycle.split(" (")[0]
 
-    if selected_periods:
-        if not ff_df.empty:
-            ff_df = ff_df[ff_df[cycle_col].isin(selected_periods)]
-        if not tr_df.empty:
-            tr_df = tr_df[tr_df[cycle_col].isin(selected_periods)]
-        if not us_df.empty:
-            us_df = us_df[us_df[cycle_col].isin(selected_periods)]
+    available_years = sorted(set().union(*[set(d[cycle_col]) for d in (ff_df, tr_df, us_df) if not d.empty]))
+    selected_years = st.sidebar.multiselect(cycle_name, available_years, placeholder="All years", key=f"f_year_{cycle_col}")
 
-    all_schools = sorted(
-        set(ff_df["School_Name"].dropna().unique() if "School_Name" in ff_df.columns else [])
-        | set(tr_df["School_Name"].dropna().unique() if "School_Name" in tr_df.columns else [])
-        | set(st_df["School_Name"].dropna().unique() if "School_Name" in st_df.columns else [])
-    )
-    selected_schools = st.sidebar.multiselect("Filter School / Institute", all_schools)
-    if selected_schools:
-        if "School_Name" in ff_df.columns:
-            ff_df = ff_df[ff_df["School_Name"].isin(selected_schools)]
-        if "School_Name" in tr_df.columns:
-            tr_df = tr_df[tr_df["School_Name"].isin(selected_schools)]
-        if "School_Name" in st_df.columns:
-            st_df = st_df[st_df["School_Name"].isin(selected_schools)]
+    quarters = quarter_map(cycle)
+    selected_quarters = st.sidebar.multiselect("Quarter", list(quarters), placeholder="All quarters", key=f"f_quarter_{cycle_col}")
+    month_options = [m for q, ms in quarters.items() if not selected_quarters or q in selected_quarters for m in ms]
+    month_key = f"f_month_{cycle_col}"
+    if month_key in st.session_state:  # drop months that fall outside the chosen quarters
+        st.session_state[month_key] = [m for m in st.session_state[month_key] if m in month_options]
+    selected_months = st.sidebar.multiselect("Month", month_options, placeholder="All months", key=month_key)
+    months = [m for m in month_options if not selected_months or m in selected_months]
+
+    ff_df, tr_df, us_df = (filter_time(d, cycle_col, selected_years, months) for d in (ff_df, tr_df, us_df))
+
+    # School / patron type / gender: shown only when at least one sheet has the column
+    frames = {"footfall": ff_df, "transactions": tr_df, "total_usage": us_df, "students": st_df}
+    picks, not_applied = {}, []
+    for column, label, key in [("School_Name", "School / Institute", "f_school"),
+                               ("Patron_Category", "Patron type", "f_patron"),
+                               ("Gender", "Gender", "f_gender")]:
+        options = sorted(set().union(*[set(data[k][column].dropna().astype(str)) for k in DATASETS if column in data[k].columns]))
+        if not options:
+            continue
+        picks[column] = st.sidebar.multiselect(label, options, placeholder="All", key=key)
+        if picks[column]:
+            missing = [DATASETS[k] for k in DATASETS if not data[k].empty and column not in data[k].columns]
+            if missing:
+                not_applied.append(f"**{label}** does not apply to: {', '.join(missing)}")
+            frames = {k: filter_values(d, column, picks[column]) for k, d in frames.items()}
+    ff_df, tr_df, us_df, st_df = (frames[k] for k in DATASETS)
+
+    st.sidebar.button("Reset filters", on_click=reset_filters, **STRETCH)
+    time_filtered = bool(selected_years or selected_quarters or selected_months)
+    if time_filtered and not st_df.empty:
+        not_applied.append("**Year, quarter and month** do not apply to: Student list (no dates)")
 
     st.sidebar.divider()
     st.sidebar.caption(f"Data last updated: {last_updated_text()}")
     st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
 
-    months = month_order_labels(cycle)
+    def summary(values, all_text, noun):
+        if not values:
+            return all_text
+        return ", ".join(values) if len(values) <= 2 else f"{len(values)} {noun} selected"
 
-    if not selected_periods:
-        period_label = "All periods"
-    elif len(selected_periods) <= 3:
-        period_label = ", ".join(selected_periods)
-    else:
-        period_label = f"{selected_periods[0]} → {selected_periods[-1]} ({len(selected_periods)} periods)"
-    school_label = "All schools" if not selected_schools else f"{len(selected_schools)} school(s) selected"
+    pills = [cycle_name, summary(selected_years, "All years", "years")]
+    if selected_quarters:
+        pills.append(summary(selected_quarters, "", "quarters"))
+    if selected_months:
+        pills.append(summary(selected_months, "", "months"))
+    for column, noun in [("School_Name", "schools"), ("Patron_Category", "patron types"), ("Gender", "genders")]:
+        if picks.get(column):
+            pills.append(summary(picks[column], "", noun))
 
     st.markdown(
         hero_html("Alliance University", "Central Library Usage Statistics",
-                  "Footfall, circulation, e-resource usage and membership at a glance.",
-                  pills=[cycle_name, period_label, school_label]),
+                  "Footfall, circulation, e-resource usage and membership at a glance.", pills=pills),
         unsafe_allow_html=True,
     )
+    if not_applied:
+        st.caption(" · ".join(not_applied))
 
     kpi_row(
         [
@@ -989,10 +1106,16 @@ def dashboard_page():
                 panel_header("Daily footfall trend", "Daily visits with 7-day rolling average")
                 daily = ff_df.groupby(ff_df["Date"].dt.normalize())["Footfall"].sum().sort_index()
                 daily = daily.asfreq("D", fill_value=0)
+                cal = add_cycle_columns(pd.DataFrame({"Date": daily.index}))
+                keep = cal["MonthName"].isin(months)
+                if selected_years:
+                    keep &= cal[cycle_col].isin(selected_years)
+                keep = keep.to_numpy()
+                daily = daily.where(keep)  # filtered-out days stay blank, not zero
                 fig = go.Figure()
                 fig.add_bar(x=daily.index, y=daily.values, name="Daily visits", marker_color="#BFD5EE",
                             hovertemplate="%{x|%d %b %Y}<br>%{y:,.0f} visits<extra></extra>")
-                fig.add_trace(go.Scatter(x=daily.index, y=daily.rolling(7, min_periods=1).mean(), name="7-day average",
+                fig.add_trace(go.Scatter(x=daily.index, y=daily.rolling(7, min_periods=1).mean().where(keep), name="7-day average",
                                          mode="lines", line=dict(color=NAVY, width=2.6),
                                          hovertemplate="%{x|%d %b %Y}<br>Avg: %{y:,.0f}<extra></extra>"))
                 style_fig(fig, 340)
@@ -1011,6 +1134,12 @@ def dashboard_page():
                         hbar_chart(ff_df.groupby("Patron_Category")["Footfall"].sum(), "ff_patron", color=TEAL)
                     else:
                         st.info("Patron_Category column not found in the footfall data.")
+
+            if "Gender" in ff_df.columns:
+                with st.container(border=True):
+                    panel_header("Footfall by gender", "Share of total visits")
+                    g = ff_df.groupby("Gender")["Footfall"].sum().sort_values(ascending=False)
+                    donut_chart(g.index, g.values, "ff_gender", center_text=n(g.sum()))
 
             with st.container(border=True):
                 panel_header("When do patrons visit?", "Weekday × month heatmap of total visits")
@@ -1091,6 +1220,12 @@ def dashboard_page():
                     panel_header("Transactions by patron category")
                     p_tr = tr_df.groupby("Patron_Category")[["Checkout", "Checkin", "Renewal", "TOTAL"]].sum()
                     show_df(p_tr.sort_values("TOTAL", ascending=False))
+
+            if "Gender" in tr_df.columns:
+                with st.container(border=True):
+                    panel_header("Transactions by gender")
+                    g_tr = tr_df.groupby("Gender")[["Checkout", "Checkin", "Renewal", "TOTAL"]].sum()
+                    show_df(g_tr.sort_values("TOTAL", ascending=False))
 
     # =====================================================================
     # TAB 3 — ONLINE VS PHYSICAL USAGE
@@ -1215,6 +1350,11 @@ def dashboard_page():
                 panel_header("School-wise membership & face registration")
                 show_df(school_summary, hide_index=True, column_config={**pct_cfg, "School_Name": "School"})
 
+            if "Gender" in st_df.columns:
+                with st.container(border=True):
+                    panel_header("Breakdown by gender")
+                    show_df(summarise_students(st_df, "Gender"), hide_index=True, column_config=pct_cfg)
+
             if "Degree" in st_df.columns:
                 with st.container(border=True):
                     panel_header("Breakdown by degree level")
@@ -1226,7 +1366,7 @@ def dashboard_page():
 # 7. ADMIN CONSOLE  (separate page: /admin)
 # =====================================================================
 def admin_login_view():
-    sidebar_brand(admin=True)
+    sidebar_title("Administration", admin=True)
     st.sidebar.page_link(DASH_PAGE, label="← Back to public dashboard")
     st.markdown(
         hero_html("Restricted area", "Administrator sign-in",
@@ -1279,11 +1419,12 @@ def files_table(files: list, data) -> None:
 
 
 def admin_page():
+    site_header("admin")
     if not st.session_state.get("is_admin"):
         admin_login_view()
         return
 
-    sidebar_brand(admin=True)
+    sidebar_title("Administration", admin=True)
     st.sidebar.page_link(DASH_PAGE, label="View public dashboard →")
     if st.sidebar.button("Log out", **STRETCH):
         st.session_state["is_admin"] = False
@@ -1399,8 +1540,9 @@ def admin_page():
                 style_fig(fig, 340)
                 show_chart(fig, "admin_coverage")
 
-            optional = {"footfall": ["Library_Location", "Patron_Category", "Card_Number"],
-                        "transactions": ["School_Name", "Patron_Category"]}
+            optional = {"footfall": ["Library_Location", "Patron_Category", "Gender", "Card_Number"],
+                        "transactions": ["School_Name", "Patron_Category", "Gender"],
+                        "students": ["Gender"]}
             notes = []
             for key, cols in optional.items():
                 if not data[key].empty:
@@ -1421,8 +1563,8 @@ def admin_page():
             with st.container(border=True):
                 panel_header("Aggregated NAAC / annual summary", "School- and category-level totals only. Patron names, card numbers, contact details, caste and suspension notes are never included.")
                 e1, e2 = st.columns(2)
-                cyc = e1.selectbox("Reporting cycle", ["Academic Year (Jul–Jun)", "Financial Year (Apr–Mar)", "Calendar Year (Jan–Dec)"])
-                ccol = "Academic_Year" if cyc.startswith("Academic") else ("Financial_Year" if cyc.startswith("Financial") else "Calendar_Year")
+                cyc = e1.selectbox("Year type", list(CYCLES))
+                ccol = CYCLES[cyc][0]
                 avail = sorted(set().union(*[
                     set(add_cycle_columns(data[k])[ccol].unique()) for k in ("footfall", "transactions", "total_usage") if not data[k].empty
                 ]))
