@@ -1,4 +1,8 @@
-streamlit>=1.36
+uirements
+ · TXT
+streamlit>=1.46
 plotly>=5.20
 pandas>=2.0
 openpyxl>=3.1
+google-api-python-client>=2.100
+google-auth>=2.23
