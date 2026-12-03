@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import time
+import urllib.request
 
 import pandas as pd
 from PIL import Image
@@ -31,6 +32,8 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+DEFAULT_LOGO_URL = "https://aulibrary.alliance.edu.in/web/sites/default/files/aulogonaac.png"
 
 # Alliance University structural design tokens (alliance.edu.in)
 AU_MAROON = "#8B1E24"
@@ -366,37 +369,44 @@ def _remove_white_background_png(raw_bytes: bytes, threshold: int = 242) -> byte
     return out.getvalue()
 
 
-@st.cache_data(show_spinner=False)
-def _transparent_logo_uri() -> str:
-    url = _secret("logo_url", "")
-    if url:
-        return str(url)
+@st.cache_data(ttl=86400, show_spinner=False)
+def _fetch_transparent_logo(url: str) -> str:
+    """Download logo URL and strip white background; fall back to direct URL on error."""
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (Alliance-Library-Dashboard)"},
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            raw = resp.read()
+        cleaned = _remove_white_background_png(raw)
+        return "data:image/png;base64," + base64.b64encode(cleaned).decode()
+    except Exception:
+        return url
+
+
+def _resolve_logo_uri() -> str:
+    configured_url = str(_secret("logo_url", "") or "").strip() or DEFAULT_LOGO_URL
+    if configured_url.startswith(("http://", "https://")):
+        return _fetch_transparent_logo(configured_url)
     try:
         base = Path(__file__).parent
     except NameError:
         base = Path.cwd()
-    candidates = [
-        base / "assets" / "logo.png",
-        base / "logo.png",
-        base / "assets" / "alliance_logo.png",
-        base / "alliance_logo.png",
-    ]
-    for path in candidates:
+    for path in (base / "assets" / "logo.png", base / "logo.png"):
         if path.is_file():
             cleaned = _remove_white_background_png(path.read_bytes())
             return "data:image/png;base64," + base64.b64encode(cleaned).decode()
-    return ""
+    return DEFAULT_LOGO_URL
 
 
 def logo_html(css_class: str = "site-logo") -> str:
-    uri = _transparent_logo_uri()
-    if uri:
-        return f'<div class="{css_class}"><img src="{uri}" alt="Alliance University NAAC A+ Logo"></div>'
-    return f'<div class="{css_class}"><span style="font-weight:800;color:{AU_MAROON}">ALLIANCE UNIVERSITY</span></div>'
+    uri = html.escape(_resolve_logo_uri(), quote=True)
+    return f'<div class="{css_class}"><img src="{uri}" alt="Alliance University NAAC A+ Logo"></div>'
 
 
 def site_header(active: str) -> None:
-    website = _secret("website_url", "https://www.alliance.edu.in")
+    website = html.escape(str(_secret("website_url", "https://www.alliance.edu.in")), quote=True)
     on = lambda key: ' class="active"' if key == active else ""
     st.markdown(
         f'<div class="site-header"><div class="site-brand">{logo_html()}'
@@ -990,7 +1000,7 @@ def dashboard_page():
         unsafe_allow_html=True,
     )
 
-    # Sticky filter strip: ONLY actively selected filter values (no Cycle label or extra quotes)
+    # Sticky filter strip: ONLY actively selected filter values
     active_filters = [
         (cycle_name, selected_years),
         ("Quarter", selected_quarters),
