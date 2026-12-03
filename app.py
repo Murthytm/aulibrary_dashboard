@@ -1,25 +1,26 @@
 """
 Alliance University Central Library — Usage Statistics Dashboard
-Website-style header, fixed filter panel, interactive Plotly charts, insight cards, YoY analysis.
+Brand palette aligned with alliance.edu.in, automatic Light/Dark theme support,
+sticky active-filter strip, recursive Google Drive folder sync, and interactive Plotly charts.
 
 Requires: streamlit>=1.36, plotly>=5.20, pandas, openpyxl
 """
-from io import BytesIO
+from datetime import datetime
 import hmac
 import html
+from io import BytesIO
 import os
+from pathlib import Path
 import re
 import time
-from datetime import datetime
-from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
-import streamlit as st
 from plotly.subplots import make_subplots
+import streamlit as st
 
 # =====================================================================
-# 0. PAGE CONFIG, DESIGN TOKENS & GLOBAL CSS
+# 0. PAGE CONFIG, ALLIANCE UNIVERSITY BRAND TOKENS & ADAPTIVE THEME CSS
 # =====================================================================
 st.set_page_config(
     page_title="Central Library — Usage Statistics | Alliance University",
@@ -28,165 +29,177 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-NAVY = "#0B2545"
-BLUE = "#1F6FB2"
-TEAL = "#0F9D8A"
-GOLD = "#E0A100"
-CORAL = "#E4572E"
-PURPLE = "#6C5CE7"
-SLATE = "#64748B"
-GRID = "#E5E9F0"
-CAT_COLORS = [BLUE, TEAL, GOLD, CORAL, PURPLE, "#14B8A6", "#F97316", SLATE]
-ONLINE_PHYSICAL = {"Online Usage": BLUE, "Physical Usage": GOLD}
-CIRC_COLORS = {"Checkout": BLUE, "Checkin": TEAL, "Renewal": GOLD}
+# Official Alliance University palette (alliance.edu.in)
+AU_MAROON = "#8B1E24"
+AU_MAROON_DARK = "#5E1216"
+AU_NAVY = "#0F2744"
+AU_GOLD = "#D49B27"
+AU_TEAL = "#1B6B5A"
+AU_CORAL = "#C84B31"
+AU_PURPLE = "#5B4B8A"
+AU_SLATE = "#64748B"
+
+CAT_COLORS = [AU_MAROON, AU_NAVY, AU_GOLD, AU_TEAL, AU_CORAL, AU_PURPLE, "#2E7D32", AU_SLATE]
+ONLINE_PHYSICAL = {"Online Usage": AU_MAROON, "Physical Usage": AU_GOLD}
+CIRC_COLORS = {"Checkout": AU_MAROON, "Checkin": AU_TEAL, "Renewal": AU_GOLD}
 
 st.markdown(
     f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-html, body, [class*="css"], .stMarkdown, button, input {{ font-family: 'Inter', 'Segoe UI', sans-serif; }}
-.block-container, [data-testid="stMainBlockContainer"] {{
-    padding: 1rem clamp(.75rem, 2.2vw, 2.5rem) 3rem !important; max-width: 100% !important; width: 100%;
+
+:root {{
+    --au-maroon: {AU_MAROON};
+    --au-maroon-dark: {AU_MAROON_DARK};
+    --au-navy: {AU_NAVY};
+    --au-gold: {AU_GOLD};
+    --au-teal: {AU_TEAL};
+    --card-bg: var(--secondary-background-color, rgba(128,128,128,.07));
+    --page-bg: var(--background-color, #ffffff);
+    --fg: var(--text-color, #1E293B);
+    --muted: color-mix(in srgb, var(--text-color, #1E293B) 64%, transparent);
+    --border: rgba(128, 128, 128, 0.24);
 }}
-/* ---------- Hide Streamlit chrome (menu, deploy, Manage app, footer, badges) ---------- */
+
+html, body, [class*="css"], .stMarkdown, button, input {{
+    font-family: 'Inter', 'Segoe UI', sans-serif;
+}}
+.block-container, [data-testid="stMainBlockContainer"] {{
+    padding: 0.75rem clamp(.75rem, 2.2vw, 2.4rem) 3rem !important;
+    max-width: 100% !important;
+    width: 100%;
+}}
+
+/* ---------- Hide Streamlit chrome ---------- */
 #MainMenu, footer, header [data-testid="stToolbar"], [data-testid="stToolbar"],
 [data-testid="stDecoration"], [data-testid="stStatusWidget"], [data-testid="stAppDeployButton"],
 .stDeployButton, [data-testid="manage-app-button"], [class*="viewerBadge"], [class*="_profileContainer"],
-[class*="StyledThemeBadge"], a[href*="streamlit.io/cloud"], iframe[title*="streamlit_badge"] {{
+[class*="StyledThemeBadge"], a[href*="streamlit.io/cloud"], iframe[title*="streamlit_badge"],
+[data-testid="stHeader"] {{
     display: none !important; visibility: hidden !important; height: 0 !important;
 }}
-[data-testid="stHeader"] {{ display: none !important; }}
 
-/* ---------- Full-width website header ---------- */
+/* ---------- Fixed full-width website header ---------- */
 .site-header {{
-    position: fixed; top: 0; left: 0; right: 0; height: 76px; z-index: 999999;
-    display: flex; align-items: center; justify-content: space-between; gap: 18px;
-    padding: 0 28px; background: #fff; border-bottom: 4px solid {GOLD};
-    box-shadow: 0 2px 14px rgba(11,37,69,.10);
+    position: fixed; top: 0; left: 0; right: 0; height: 74px; z-index: 999999;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 0 26px;
+    background: var(--page-bg);
+    color: var(--fg);
+    border-bottom: 3px solid var(--au-gold);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.14);
 }}
 .site-brand {{ display: flex; align-items: center; gap: 14px; min-width: 0; }}
 .site-logo {{ display: flex; align-items: center; }}
-.site-logo img {{ max-height: 52px; max-width: 190px; width: auto; display: block; }}
-.site-logo .logo-mono {{ font-size: 1.5rem; }}
-.site-name {{ border-left: 1px solid {GRID}; padding-left: 14px; min-width: 0; }}
-.site-name b {{ display: block; color: {NAVY}; font-size: 1.12rem; line-height: 1.25; }}
-.site-name span {{ display: block; color: {SLATE}; font-size: .8rem; }}
+.site-logo img {{ max-height: 48px; max-width: 180px; width: auto; display: block; }}
+.site-logo .logo-mono {{ font-size: 1.45rem; color: var(--au-maroon); font-weight: 800; letter-spacing: .04em; line-height: 1; text-align: center; }}
+.logo-mono small {{ display: block; height: 4px; width: 65%; margin: 5px auto 0; border-radius: 4px; background: var(--au-gold); }}
+.site-name {{ border-left: 1px solid var(--border); padding-left: 14px; min-width: 0; }}
+.site-name b {{ display: block; color: var(--fg); font-size: 1.08rem; line-height: 1.25; }}
+.site-name span {{ display: block; color: var(--muted); font-size: .78rem; }}
 .site-nav {{ display: flex; gap: 6px; flex: 0 0 auto; }}
-.site-nav a, .site-nav a:visited {{ color: {NAVY} !important; text-decoration: none !important; font-weight: 600;
-    font-size: .9rem; padding: 9px 16px; border-radius: 8px; }}
-.site-nav a:hover {{ background: #EEF3FA; }}
-.site-nav a.active {{ background: {NAVY}; color: #fff !important; }}
+.site-nav a, .site-nav a:visited {{
+    color: var(--fg) !important; text-decoration: none !important; font-weight: 600;
+    font-size: .88rem; padding: 8px 15px; border-radius: 8px; border: 1px solid transparent;
+}}
+.site-nav a:hover {{ background: var(--card-bg); border-color: var(--border); }}
+.site-nav a.active {{ background: var(--au-maroon); color: #fff !important; }}
 
-/* app body starts below the header */
-[data-testid="stAppViewContainer"] {{ top: 76px !important; }}
+[data-testid="stAppViewContainer"] {{ top: 74px !important; }}
 
-/* ---------- Fixed left panel: always open, no hide / show control ---------- */
+/* ---------- Fixed left filter panel ---------- */
 [data-testid="stSidebarCollapseButton"], [data-testid="stSidebarCollapsedControl"],
 [data-testid="collapsedControl"], [data-testid="stExpandSidebarButton"],
 [data-testid="stSidebarResizeHandle"] {{ display: none !important; }}
 section[data-testid="stSidebar"] {{
     display: block !important; visibility: visible !important; transform: none !important;
-    margin-left: 0 !important; left: 0 !important; width: 300px !important; min-width: 300px !important;
-    max-width: 300px !important; height: 100% !important; background: #F8FAFD; border-right: 1px solid {GRID};
+    margin-left: 0 !important; left: 0 !important; width: 295px !important; min-width: 295px !important;
+    max-width: 295px !important; height: 100% !important;
+    background: var(--card-bg); border-right: 1px solid var(--border);
 }}
 section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
-[data-testid="stSidebarHeader"] {{ height: .75rem !important; min-height: 0 !important; padding: 0 !important; }}
-[data-testid="stSidebarUserContent"] {{ padding-top: .5rem !important; }}
-.side-title {{ color: {NAVY}; font-weight: 700; font-size: 1.05rem; padding-bottom: 10px; border-bottom: 2px solid {GOLD}; }}
+[data-testid="stSidebarHeader"] {{ height: .6rem !important; min-height: 0 !important; padding: 0 !important; }}
+[data-testid="stSidebarUserContent"] {{ padding-top: .4rem !important; }}
+.side-title {{ color: var(--fg); font-weight: 700; font-size: 1.02rem; padding-bottom: 8px; border-bottom: 2px solid var(--au-gold); }}
 
-/* ---------- Page banner (edge to edge) ---------- */
+/* ---------- Hero banner ---------- */
 .hero {{
-    background: linear-gradient(120deg, {NAVY} 0%, #13407A 55%, {BLUE} 100%);
-    margin: -1rem calc(-1 * clamp(.75rem, 2.2vw, 2.5rem)) 18px;
-    padding: 34px clamp(.75rem, 2.2vw, 2.5rem); position: relative; overflow: hidden; color: #fff;
+    background: linear-gradient(120deg, {AU_MAROON_DARK} 0%, {AU_MAROON} 52%, {AU_NAVY} 100%);
+    margin: -0.75rem calc(-1 * clamp(.75rem, 2.2vw, 2.4rem)) 12px;
+    padding: 26px clamp(.75rem, 2.2vw, 2.4rem); position: relative; overflow: hidden; color: #fff;
 }}
 .hero:after {{
-    content: ""; position: absolute; right: -70px; top: -80px; width: 280px; height: 280px;
-    border-radius: 50%; background: rgba(224,161,0,.20);
+    content: ""; position: absolute; right: -70px; top: -80px; width: 260px; height: 260px;
+    border-radius: 50%; background: rgba(212, 155, 39, .22);
 }}
-.hero:before {{
-    content: ""; position: absolute; right: 120px; bottom: -110px; width: 200px; height: 200px;
-    border-radius: 50%; background: rgba(255,255,255,.06);
-}}
-.hero .eyebrow {{ font-size: .78rem; letter-spacing: .14em; text-transform: uppercase; color: #F3D27A; font-weight: 600; }}
-.hero .title {{ font-size: 2.1rem; font-weight: 700; letter-spacing: -.01em; margin: 4px 0 2px; line-height: 1.2; }}
-.hero .sub {{ color: #C9D8EC; font-size: .95rem; margin: 0 0 12px; }}
-.pill {{
-    display: inline-block; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.25);
-    color: #fff; padding: 4px 12px; border-radius: 999px; font-size: .78rem; font-weight: 500; margin: 0 8px 4px 0;
+.hero .eyebrow {{ font-size: .75rem; letter-spacing: .14em; text-transform: uppercase; color: #F7D88B; font-weight: 600; }}
+.hero .title {{ font-size: 1.85rem; font-weight: 700; letter-spacing: -.01em; margin: 3px 0; line-height: 1.2; color: #fff; }}
+.hero .sub {{ color: rgba(255,255,255,.85); font-size: .92rem; margin: 0; }}
+.hero.admin {{ background: linear-gradient(120deg, #0B192C 0%, {AU_NAVY} 60%, #1E3A5F 100%); }}
+.admin-badge {{
+    display:inline-block; background: rgba(212,155,39,.2); color: var(--au-gold);
+    border: 1px solid var(--au-gold); border-radius:999px;
+    padding:2px 10px; font-size:.68rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; margin-top:6px;
 }}
 
-/* ---------- Banner text & logo mark ---------- */
-.hero-text {{ position: relative; z-index: 1; min-width: 0; }}
-.logo-mono {{ color: {NAVY}; font-weight: 800; letter-spacing: .04em; line-height: 1; text-align: center; }}
-.logo-mono small {{ display: block; height: 4px; width: 60%; margin: 6px auto 0; border-radius: 4px; background: {GOLD}; }}
+/* ---------- Sticky active-filter strip ---------- */
+.sticky-filters {{
+    position: sticky; top: 0; z-index: 999;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 10px 14px; margin-bottom: 14px;
+    background: var(--page-bg);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--au-maroon);
+    border-radius: 10px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}}
+.sf-label {{ font-size: .74rem; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin-right: 4px; }}
+.sf-chip {{
+    display: inline-flex; align-items: center; gap: 5px;
+    background: var(--card-bg); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 999px;
+    padding: 3px 11px; font-size: .79rem; font-weight: 500;
+}}
+.sf-chip b {{ color: var(--au-maroon); font-weight: 700; }}
 
-/* ---------- Admin console variant ---------- */
-.hero.admin {{ background: linear-gradient(120deg, #0F172A 0%, #1E293B 55%, #334155 100%); }}
-.hero.admin:after {{ background: rgba(251,191,36,.18); }}
-.hero.admin .eyebrow {{ color: #FBBF24; }}
-.admin-badge {{ display:inline-block; background:#FEF3C7; color:#92400E; border:1px solid #FCD34D; border-radius:999px;
-    padding:2px 10px; font-size:.7rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; margin-top:6px; }}
-
-/* ---------- KPI cards ---------- */
+/* ---------- KPI & Insight cards (theme-adaptive) ---------- */
 .kpi {{
-    background: #fff; border: 1px solid {GRID}; border-left: 5px solid var(--accent);
-    border-radius: 14px; padding: 16px 18px 14px; box-shadow: 0 1px 3px rgba(16,24,40,.05);
-    height: 100%;
+    background: var(--card-bg); border: 1px solid var(--border); border-left: 5px solid var(--accent);
+    border-radius: 14px; padding: 15px 18px 13px; height: 100%;
 }}
-.kpi-label {{ color: {SLATE}; font-size: .74rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }}
-.kpi-value {{ color: {NAVY}; font-size: 1.85rem; font-weight: 700; line-height: 1.25; margin-top: 4px; }}
-.kpi-note {{ color: {SLATE}; font-size: .8rem; margin-top: 2px; min-height: 1.1em; }}
+.kpi-label {{ color: var(--muted); font-size: .73rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }}
+.kpi-value {{ color: var(--fg); font-size: 1.8rem; font-weight: 700; line-height: 1.25; margin-top: 4px; }}
+.kpi-note {{ color: var(--muted); font-size: .79rem; margin-top: 2px; min-height: 1.1em; }}
 
-/* ---------- Insight cards ---------- */
 .insight {{
-    background: linear-gradient(180deg, #F8FAFD 0%, #F1F5FB 100%); border: 1px solid {GRID};
-    border-radius: 14px; padding: 14px 16px; height: 100%;
+    background: var(--card-bg); border: 1px solid var(--border); border-top: 3px solid var(--au-gold);
+    border-radius: 12px; padding: 13px 15px; height: 100%;
 }}
-.insight .i-label {{ color: {BLUE}; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }}
-.insight .i-value {{ color: {NAVY}; font-size: 1.25rem; font-weight: 700; margin: 4px 0 2px; }}
-.insight .i-note {{ color: {SLATE}; font-size: .82rem; }}
+.insight .i-label {{ color: var(--au-gold); font-size: .71rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }}
+.insight .i-value {{ color: var(--fg); font-size: 1.2rem; font-weight: 700; margin: 4px 0 2px; }}
+.insight .i-note {{ color: var(--muted); font-size: .8rem; }}
 
-/* ---------- Panels & headings ---------- */
-.panel-title {{ color: {NAVY}; font-weight: 700; font-size: 1.02rem; margin: 0; }}
-.panel-sub {{ color: {SLATE}; font-size: .82rem; margin: 0 0 6px; }}
-.section-h {{ color: {NAVY}; font-weight: 700; font-size: 1.15rem; margin: 18px 0 8px; }}
-[data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: 14px; }}
+/* ---------- Panels, headings & tabs ---------- */
+.panel-title {{ color: var(--fg); font-weight: 700; font-size: 1.02rem; margin: 0; }}
+.panel-sub {{ color: var(--muted); font-size: .81rem; margin: 0 0 6px; }}
+.section-h {{ color: var(--fg); font-weight: 700; font-size: 1.12rem; margin: 18px 0 8px; }}
+[data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: 14px; border-color: var(--border) !important; }}
 
-/* ---------- Tabs ---------- */
-.stTabs [data-baseweb="tab-list"] {{ gap: 6px; border-bottom: 1px solid {GRID}; }}
-.stTabs [data-baseweb="tab"] {{ height: 46px; padding: 0 18px; font-weight: 600; color: {SLATE}; border-radius: 10px 10px 0 0; }}
-.stTabs [aria-selected="true"] {{ color: {BLUE}; }}
+.stTabs [data-baseweb="tab-list"] {{ gap: 6px; border-bottom: 1px solid var(--border); overflow-x: auto; }}
+.stTabs [data-baseweb="tab"] {{ height: 44px; padding: 0 16px; font-weight: 600; color: var(--muted); border-radius: 10px 10px 0 0; }}
+.stTabs [aria-selected="true"] {{ color: var(--au-maroon) !important; border-bottom-color: var(--au-maroon) !important; }}
 
-/* ---------- Responsive ---------- */
-.stTabs [data-baseweb="tab-list"] {{ overflow-x: auto; scrollbar-width: thin; }}
-@media (max-width: 1100px) {{
-    [data-testid="stHorizontalBlock"] {{ flex-wrap: wrap !important; row-gap: .75rem; }}
-    [data-testid="stColumn"], div[data-testid="column"] {{ flex: 1 1 calc(50% - 1rem) !important; min-width: calc(50% - 1rem) !important; }}
-    .hero .title {{ font-size: 1.6rem; }}
-}}
-@media (max-width: 640px) {{
-    [data-testid="stColumn"], div[data-testid="column"] {{ flex: 1 1 100% !important; min-width: 100% !important; }}
-    .hero {{ padding-top: 20px; padding-bottom: 20px; }}
-    .hero .title {{ font-size: 1.35rem; }}
-    .hero .sub {{ font-size: .85rem; }}
-    .kpi-value {{ font-size: 1.5rem; }}
-    .stTabs [data-baseweb="tab"] {{ padding: 0 12px; height: 42px; }}
-}}
-/* phones: the panel stays visible, stacked above the content */
 @media (max-width: 767px) {{
     .site-header {{ padding: 0 12px; gap: 8px; }}
     .site-name {{ display: none; }}
-    .site-logo img {{ max-width: 120px; }}
-    .site-nav a {{ padding: 8px 9px; font-size: .78rem; }}
+    .site-nav a {{ padding: 7px 9px; font-size: .78rem; }}
     [data-testid="stAppViewContainer"] {{ flex-direction: column !important; }}
     section[data-testid="stSidebar"] {{
         position: relative !important; top: 0 !important; width: 100% !important; min-width: 100% !important;
-        max-width: 100% !important; height: 38vh !important; flex: 0 0 38vh !important;
-        border-right: 0; border-bottom: 3px solid {GOLD};
+        max-width: 100% !important; height: auto !important; flex: none !important;
+        border-right: 0; border-bottom: 3px solid var(--au-gold);
     }}
 }}
-
 </style>
 """,
     unsafe_allow_html=True,
@@ -194,7 +207,7 @@ section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
 
 
 # =====================================================================
-# 1. UI / CHART HELPERS
+# 1. UI / CHART HELPERS (DARK & LIGHT THEME COMPATIBLE)
 # =====================================================================
 def _version_tuple(v: str) -> tuple:
     parts = []
@@ -204,9 +217,9 @@ def _version_tuple(v: str) -> tuple:
     return tuple(parts)
 
 
-# Newer Streamlit replaced use_container_width with width="stretch"
 _NEW_WIDTH_API = _version_tuple(st.__version__) >= (1, 50)
 PLOT_CONFIG = {"responsive": True, "displaylogo": False, "modeBarButtonsToRemove": ["lasso2d", "select2d"]}
+GRID_RGBA = "rgba(128, 128, 128, 0.22)"
 
 
 def show_chart(fig: go.Figure, key: str) -> None:
@@ -224,19 +237,20 @@ def show_df(df: pd.DataFrame, **kwargs) -> None:
 
 
 def style_fig(fig: go.Figure, height: int = 360, legend: bool = True) -> go.Figure:
+    """Transparent canvas + neutral gridlines so charts render cleanly in both Dark & Light themes."""
     fig.update_layout(
         height=height,
         margin=dict(l=8, r=8, t=28 if legend else 8, b=8),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="Inter, Segoe UI, sans-serif", size=12.5, color="#334155"),
+        font=dict(family="Inter, Segoe UI, sans-serif", size=12.5),
         showlegend=legend,
         legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0, title=None),
-        hoverlabel=dict(bgcolor="white", font_size=12.5, bordercolor=GRID),
+        hoverlabel=dict(font_size=12.5),
         bargap=0.28,
     )
-    fig.update_xaxes(showgrid=False, linecolor=GRID, ticks="outside", tickcolor=GRID)
-    fig.update_yaxes(gridcolor=GRID, zeroline=False, automargin=True)
+    fig.update_xaxes(showgrid=False, linecolor=GRID_RGBA, ticks="outside", tickcolor=GRID_RGBA)
+    fig.update_yaxes(gridcolor=GRID_RGBA, zeroline=False, automargin=True)
     return fig
 
 
@@ -251,7 +265,7 @@ def section_header(text: str) -> None:
     st.markdown(f'<div class="section-h">{text}</div>', unsafe_allow_html=True)
 
 
-def kpi_card(label: str, value: str, note: str = "", accent: str = BLUE) -> str:
+def kpi_card(label: str, value: str, note: str = "", accent: str = AU_MAROON) -> str:
     return (
         f'<div class="kpi" style="--accent:{accent}"><div class="kpi-label">{label}</div>'
         f'<div class="kpi-value">{value}</div><div class="kpi-note">{note}</div></div>'
@@ -275,18 +289,18 @@ def n(x) -> str:
     return f"{int(x):,}"
 
 
-def empty_state(raw_df: pd.DataFrame, upload_hint: str, what: str) -> None:
+def empty_state(raw_df: pd.DataFrame, what: str) -> None:
     if raw_df.empty:
         st.info(f"{what.capitalize()} data is not available yet.")
     else:
-        st.info(f"No {what} records match the current filters. Try widening the period or school selection.")
+        st.info(f"No {what} records match the current filter selection.")
 
 
 # ---------- Chart builders ----------
-def column_chart(labels, values, key, height=340, highlight_peak=True, color=BLUE, y_title=None):
+def column_chart(labels, values, key, height=340, highlight_peak=True, color=AU_MAROON, y_title=None):
     vals = list(values)
     peak = max(range(len(vals)), key=lambda i: vals[i]) if vals and max(vals) > 0 else -1
-    colors = [GOLD if (highlight_peak and i == peak) else color for i in range(len(vals))]
+    colors = [AU_GOLD if (highlight_peak and i == peak) else color for i in range(len(vals))]
     fig = go.Figure(
         go.Bar(
             x=list(labels), y=vals, marker_color=colors,
@@ -299,7 +313,7 @@ def column_chart(labels, values, key, height=340, highlight_peak=True, color=BLU
     show_chart(fig, key)
 
 
-def hbar_chart(series: pd.Series, key, color=BLUE, top_n=15):
+def hbar_chart(series: pd.Series, key, color=AU_MAROON, top_n=15):
     s = series.sort_values(ascending=False).head(top_n).sort_values(ascending=True)
     fig = go.Figure(
         go.Bar(
@@ -309,7 +323,7 @@ def hbar_chart(series: pd.Series, key, color=BLUE, top_n=15):
         )
     )
     style_fig(fig, max(260, 36 * len(s) + 60), legend=False)
-    fig.update_xaxes(range=[0, float(s.max()) * 1.18 if len(s) and s.max() > 0 else 1], showgrid=True, gridcolor=GRID)
+    fig.update_xaxes(range=[0, float(s.max()) * 1.18 if len(s) and s.max() > 0 else 1], showgrid=True, gridcolor=GRID_RGBA)
     fig.update_yaxes(showgrid=False)
     show_chart(fig, key)
 
@@ -318,7 +332,7 @@ def donut_chart(labels, values, key, center_text="", colors=None, height=340):
     fig = go.Figure(
         go.Pie(
             labels=list(labels), values=list(values), hole=0.62, sort=False,
-            marker=dict(colors=colors or CAT_COLORS, line=dict(color="white", width=2)),
+            marker=dict(colors=colors or CAT_COLORS, line=dict(color="rgba(255,255,255,0.6)", width=1.5)),
             textinfo="percent", textfont=dict(size=12.5, color="white"),
             hovertemplate="<b>%{label}</b><br>%{value:,.0f} (%{percent})<extra></extra>",
         )
@@ -326,13 +340,12 @@ def donut_chart(labels, values, key, center_text="", colors=None, height=340):
     style_fig(fig, height, legend=True)
     fig.update_layout(
         legend=dict(orientation="h", yanchor="top", y=-0.02, xanchor="center", x=0.5),
-        annotations=[dict(text=center_text, x=0.5, y=0.5, showarrow=False, font=dict(size=17, color=NAVY))],
+        annotations=[dict(text=center_text, x=0.5, y=0.5, showarrow=False, font=dict(size=16))],
     )
     show_chart(fig, key)
 
 
 def _logo_data_uri():
-    """Logo from assets/logo.(png|jpg|jpeg|svg|webp) next to app.py, or `logo_url` in Secrets."""
     url = _secret("logo_url", "")
     if url:
         return str(url)
@@ -352,13 +365,12 @@ def _logo_data_uri():
 
 def logo_html(css_class: str = "site-logo") -> str:
     uri = _logo_data_uri()
-    inner = (f'<img src="https://aulibrary.alliance.edu.in/web/sites/default/files/aulogonaac.png" alt="Alliance University logo">' if uri
+    inner = (f'<img src="{uri}" alt="Alliance University logo">' if uri
              else '<div class="logo-mono">AU<small></small></div>')
     return f'<div class="{css_class}">{inner}</div>'
 
 
 def site_header(active: str) -> None:
-    """Fixed, full-width website header with navigation."""
     website = _secret("website_url", "https://www.alliance.edu.in")
     on = lambda key: ' class="active"' if key == active else ""
     st.markdown(
@@ -371,11 +383,24 @@ def site_header(active: str) -> None:
     )
 
 
-def hero_html(eyebrow: str, title: str, sub: str, pills=(), admin: bool = False) -> str:
-    pills_html = "".join(f'<span class="pill">{html.escape(str(p))}</span>' for p in pills)
+def hero_html(eyebrow: str, title: str, sub: str, admin: bool = False) -> str:
     cls = "hero admin" if admin else "hero"
-    return (f'<div class="{cls}"><div class="hero-text"><div class="eyebrow">{eyebrow}</div>'
-            f'<div class="title">{title}</div><p class="sub">{sub}</p>{pills_html}</div></div>')
+    return (f'<div class="{cls}"><div class="eyebrow">{eyebrow}</div>'
+            f'<div class="title">{title}</div><p class="sub">{sub}</p></div>')
+
+
+def render_sticky_filter_bar(active_items: list[tuple[str, list[str]]]) -> None:
+    """Sticky ribbon showing ONLY the filters the user actually selected."""
+    chips = []
+    for label, vals in active_items:
+        if vals:
+            joined = html.escape(", ".join(str(v) for v in vals))
+            chips.append(f'<span class="sf-chip"><b>{html.escape(label)}:</b> {joined}</span>')
+    if chips:
+        st.markdown(
+            f'<div class="sticky-filters"><span class="sf-label">Active filters</span>{"".join(chips)}</div>',
+            unsafe_allow_html=True,
+        )
 
 
 def sidebar_title(text: str, admin: bool = False) -> None:
@@ -389,7 +414,6 @@ STRETCH = {"width": "stretch"} if _NEW_WIDTH_API else {"use_container_width": Tr
 # =====================================================================
 # 3. FILE CLASSIFICATION, PARSING & PERIOD HELPERS
 # =====================================================================
-# Header spellings accepted for the filter columns (compared without case, spaces or punctuation)
 COLUMN_ALIASES = {
     "School_Name": ("schoolname", "school", "schoolinstitute", "institute", "institutename"),
     "Patron_Category": ("patroncategory", "patrontype", "patroncategorytype"),
@@ -470,7 +494,7 @@ def classify_and_parse(uploaded_files) -> dict:
         if not lst:
             return pd.DataFrame()
         out = pd.concat(lst, ignore_index=True)
-        for col in COLUMN_ALIASES:  # sheets that lack the column
+        for col in COLUMN_ALIASES:
             if col in out.columns:
                 out[col] = out[col].fillna("Not specified")
         return out
@@ -487,9 +511,9 @@ def classify_and_parse(uploaded_files) -> dict:
 def add_cycle_columns(df: pd.DataFrame, date_col: str = "Date") -> pd.DataFrame:
     out = df.dropna(subset=[date_col]).copy()
     out["Calendar_Year"] = out[date_col].dt.year.astype(str)
-    fy_start = out[date_col].dt.year.where(out[date_col].dt.month >= 4, out[date_col].dt.year - 1)  # Apr–Mar
+    fy_start = out[date_col].dt.year.where(out[date_col].dt.month >= 4, out[date_col].dt.year - 1)
     out["Financial_Year"] = fy_start.astype(str) + "-" + ((fy_start + 1) % 100).astype(str).str.zfill(2)
-    ay_start = out[date_col].dt.year.where(out[date_col].dt.month >= 7, out[date_col].dt.year - 1)  # Jul–Jun
+    ay_start = out[date_col].dt.year.where(out[date_col].dt.month >= 7, out[date_col].dt.year - 1)
     out["Academic_Year"] = ay_start.astype(str) + "-" + ((ay_start + 1) % 100).astype(str).str.zfill(2)
     out["MonthNum"] = out[date_col].dt.month
     out["MonthName"] = out[date_col].dt.strftime("%b")
@@ -515,7 +539,6 @@ CYCLES = {
 
 
 def quarter_map(cycle: str) -> dict:
-    """{'Q1 (Jul–Sep)': ['Jul', 'Aug', 'Sep'], ...} in the order of the chosen year type."""
     months = month_order_labels(cycle)
     return {f"Q{i + 1} ({months[i * 3]}–{months[i * 3 + 2]})": months[i * 3:i * 3 + 3] for i in range(4)}
 
@@ -571,7 +594,7 @@ def period_summary(ff, tr, us, cycle_col) -> pd.DataFrame:
 
 
 # =====================================================================
-# 4. SERVER-SIDE DATA STORE  (admin writes, public dashboard reads)
+# 4. SERVER-SIDE DATA STORE  (Google Drive recursive + Local fallback)
 # =====================================================================
 DATA_DIR = Path(os.environ.get("LIBRARY_DATA_DIR", "library_data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -585,13 +608,11 @@ DATASETS = {
 try:
     from zoneinfo import ZoneInfo
     IST = ZoneInfo("Asia/Kolkata")
-except Exception:  # pragma: no cover
+except Exception:
     IST = None
 
 
 class DiskFile:
-    """Adapter so locally stored files look like Streamlit uploads."""
-
     def __init__(self, path: Path):
         self.name = path.name
         self._path = path
@@ -601,8 +622,6 @@ class DiskFile:
 
 
 class MemFile:
-    """Adapter for files downloaded into memory (Google Drive)."""
-
     def __init__(self, name: str, raw: bytes):
         self.name = name
         self._raw = raw
@@ -611,7 +630,6 @@ class MemFile:
         return self._raw
 
 
-# ---------- Google Drive configuration (Streamlit Secrets) ----------
 def _secret(name: str, default=None):
     try:
         return st.secrets[name] if name in st.secrets else default
@@ -642,7 +660,6 @@ def drive_service_email() -> str:
 
 
 def _drive_service():
-    """Fresh read-only Drive client (clients are not thread-safe, so none is shared)."""
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
 
@@ -655,7 +672,6 @@ def _drive_service():
 
 
 def _list_subfolders(svc, root_id: str) -> list:
-    """Return [root_id] plus all nested subfolder IDs inside root_id."""
     folder_ids = [root_id]
     queue = [root_id]
     while queue:
@@ -708,7 +724,7 @@ def _drive_list(folder_id: str) -> list:
 def _drive_download(svc, item: dict) -> bytes:
     from googleapiclient.http import MediaIoBaseDownload
 
-    if item["mimeType"] == MIME_GSHEET:  # native Google Sheet -> export as .xlsx
+    if item["mimeType"] == MIME_GSHEET:
         req = svc.files().export_media(fileId=item["id"], mimeType=MIME_XLSX)
     else:
         req = svc.files().get_media(fileId=item["id"], supportsAllDrives=True)
@@ -722,18 +738,16 @@ def _drive_download(svc, item: dict) -> bytes:
 
 @st.cache_data(show_spinner="Loading library data from Google Drive…")
 def _load_drive(signature: tuple) -> dict:
-    """signature = ((id, modifiedTime, name, mimeType), ...) — re-runs only when a file changes."""
     svc = _drive_service()
     files = []
     for fid, _mod, name, mime in signature:
         raw = _drive_download(svc, {"id": fid, "mimeType": mime})
         if not name.lower().endswith(ALLOWED_EXT):
-            name += ".xlsx"  # exported Google Sheets
+            name += ".xlsx"
         files.append(MemFile(name, raw))
     return classify_and_parse(files)
 
 
-# ---------- Local-disk fallback (used when Drive is not configured) ----------
 def stored_files() -> list:
     return sorted(p for p in DATA_DIR.iterdir() if p.is_file() and p.suffix.lower() in ALLOWED_EXT)
 
@@ -747,13 +761,11 @@ def _load(signature: tuple) -> dict:
     return classify_and_parse([DiskFile(DATA_DIR / name) for name, _, _ in signature])
 
 
-# ---------- Unified access ----------
 def _iso_ts(s: str) -> float:
     return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
 
 
 def file_infos() -> list:
-    """[{name, size, ts}] for whichever source is active."""
     if DATA_SOURCE == "gdrive":
         return [{"name": i["name"], "size": int(i.get("size") or 0), "ts": _iso_ts(i["modifiedTime"])}
                 for i in _drive_list(GDRIVE_FOLDER_ID)]
@@ -769,7 +781,7 @@ def get_data():
                 return None
             sig = tuple((i["id"], i["modifiedTime"], i["name"], i["mimeType"]) for i in items)
             return _load_drive(sig)
-        except Exception as e:  # network, permission, quota ...
+        except Exception as e:
             st.session_state["drive_error"] = f"{type(e).__name__}: {e}"
             return None
     sig = data_signature()
@@ -840,7 +852,6 @@ def data_health(data) -> pd.DataFrame:
 
 
 def build_summary_workbook(data, cycle_col: str, periods: list) -> bytes:
-    """Aggregated, PII-free summary workbook."""
     def prep(key):
         df = add_cycle_columns(data[key]) if not data[key].empty else pd.DataFrame()
         if not df.empty and periods:
@@ -889,7 +900,7 @@ def get_admin_password() -> str:
 
 
 # =====================================================================
-# 6. PUBLIC DASHBOARD  (what everyone sees)
+# 6. PUBLIC DASHBOARD
 # =====================================================================
 def dashboard_page():
     site_header("dashboard")
@@ -921,16 +932,15 @@ def dashboard_page():
     selected_quarters = st.sidebar.multiselect("Quarter", list(quarters), placeholder="All quarters", key=f"f_quarter_{cycle_col}")
     month_options = [m for q, ms in quarters.items() if not selected_quarters or q in selected_quarters for m in ms]
     month_key = f"f_month_{cycle_col}"
-    if month_key in st.session_state:  # drop months that fall outside the chosen quarters
+    if month_key in st.session_state:
         st.session_state[month_key] = [m for m in st.session_state[month_key] if m in month_options]
     selected_months = st.sidebar.multiselect("Month", month_options, placeholder="All months", key=month_key)
     months = [m for m in month_options if not selected_months or m in selected_months]
 
     ff_df, tr_df, us_df = (filter_time(d, cycle_col, selected_years, months) for d in (ff_df, tr_df, us_df))
 
-    # School / patron type / gender: shown only when at least one sheet has the column
     frames = {"footfall": ff_df, "transactions": tr_df, "total_usage": us_df, "students": st_df}
-    picks, not_applied = {}, []
+    picks = {}
     for column, label, key in [("School_Name", "School / Institute", "f_school"),
                                ("Patron_Category", "Patron type", "f_patron"),
                                ("Gender", "Gender", "f_gender")]:
@@ -939,53 +949,46 @@ def dashboard_page():
             continue
         picks[column] = st.sidebar.multiselect(label, options, placeholder="All", key=key)
         if picks[column]:
-            missing = [DATASETS[k] for k in DATASETS if not data[k].empty and column not in data[k].columns]
-            if missing:
-                not_applied.append(f"**{label}** does not apply to: {', '.join(missing)}")
             frames = {k: filter_values(d, column, picks[column]) for k, d in frames.items()}
     ff_df, tr_df, us_df, st_df = (frames[k] for k in DATASETS)
 
     st.sidebar.button("Reset filters", on_click=reset_filters, **STRETCH)
-    time_filtered = bool(selected_years or selected_quarters or selected_months)
-    if time_filtered and not st_df.empty:
-        not_applied.append("**Year, quarter and month** do not apply to: Student list (no dates)")
-
     st.sidebar.divider()
-    st.sidebar.caption(f"Data last updated: {last_updated_text()}")
+    st.sidebar.caption(f"Last updated: {last_updated_text()}")
     st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
-
-    def summary(values, all_text, noun):
-        if not values:
-            return all_text
-        return ", ".join(values) if len(values) <= 2 else f"{len(values)} {noun} selected"
-
-    pills = [cycle_name, summary(selected_years, "All years", "years")]
-    if selected_quarters:
-        pills.append(summary(selected_quarters, "", "quarters"))
-    if selected_months:
-        pills.append(summary(selected_months, "", "months"))
-    for column, noun in [("School_Name", "schools"), ("Patron_Category", "patron types"), ("Gender", "genders")]:
-        if picks.get(column):
-            pills.append(summary(picks[column], "", noun))
 
     st.markdown(
         hero_html("Alliance University", "Central Library Usage Statistics",
-                  "Footfall, circulation, e-resource usage and membership at a glance.", pills=pills),
+                  "Footfall, circulation, e-resource usage and membership at a glance."),
         unsafe_allow_html=True,
     )
-    if not_applied:
-        st.caption(" · ".join(not_applied))
+
+    # Sticky filter strip: displays ONLY what is actively selected in the sidebar
+    active_filters = [("Cycle", [cycle_name])]
+    if selected_years:
+        active_filters.append((cycle_name, selected_years))
+    if selected_quarters:
+        active_filters.append(("Quarter", selected_quarters))
+    if selected_months:
+        active_filters.append(("Month", selected_months))
+    if picks.get("School_Name"):
+        active_filters.append(("School", picks["School_Name"]))
+    if picks.get("Patron_Category"):
+        active_filters.append(("Patron", picks["Patron_Category"]))
+    if picks.get("Gender"):
+        active_filters.append(("Gender", picks["Gender"]))
+    render_sticky_filter_bar(active_filters)
 
     kpi_row(
         [
-            ("Total footfall", n(ff_df["Footfall"].sum()) if not ff_df.empty else "—", "Library visits recorded", BLUE),
-            ("Circulation", n(tr_df["TOTAL"].sum()) if not tr_df.empty else "—", "Issues + returns + renewals", TEAL),
-            ("Online & physical usage", n(us_df["Total_Usage"].sum()) if not us_df.empty else "—", "Resource interactions", GOLD),
+            ("Total footfall", n(ff_df["Footfall"].sum()) if not ff_df.empty else "—", "Library visits recorded", AU_MAROON),
+            ("Circulation", n(tr_df["TOTAL"].sum()) if not tr_df.empty else "—", "Issues + returns + renewals", AU_TEAL),
+            ("Online & physical usage", n(us_df["Total_Usage"].sum()) if not us_df.empty else "—", "Resource interactions", AU_GOLD),
             (
                 "Enrolled students",
                 n(len(st_df)) if not st_df.empty else "—",
                 f"{(st_df['Membership Status'] == 'Member').mean() * 100:.1f}% are library members" if not st_df.empty else "",
-                PURPLE,
+                AU_NAVY,
             ),
         ]
     )
@@ -1026,18 +1029,18 @@ def dashboard_page():
         with st.container(border=True):
             panel_header("Visits vs. borrowing", f"Monthly footfall (bars) against circulation (line) — {cycle_name.lower()} order")
             if ff_df.empty and tr_df.empty:
-                st.info("Upload Footfall and Transaction workbooks to compare visits with borrowing.")
+                st.info("Footfall and Transaction data required to compare visits with borrowing.")
             else:
                 fig = make_subplots(specs=[[{"secondary_y": True}]])
                 if not ff_df.empty:
                     m_ff = ff_df.groupby("MonthName")["Footfall"].sum().reindex(months, fill_value=0)
-                    fig.add_bar(x=months, y=m_ff.values, name="Footfall", marker_color=BLUE, opacity=0.9,
+                    fig.add_bar(x=months, y=m_ff.values, name="Footfall", marker_color=AU_MAROON, opacity=0.9,
                                 hovertemplate="<b>%{x}</b><br>Footfall: %{y:,.0f}<extra></extra>")
                 if not tr_df.empty:
                     m_tr = tr_df.groupby("MonthName")["TOTAL"].sum().reindex(months, fill_value=0)
                     fig.add_trace(
                         go.Scatter(x=months, y=m_tr.values, name="Circulation", mode="lines+markers",
-                                   line=dict(color=GOLD, width=3), marker=dict(size=8, line=dict(color="white", width=1.5)),
+                                   line=dict(color=AU_GOLD, width=3), marker=dict(size=8),
                                    hovertemplate="<b>%{x}</b><br>Circulation: %{y:,.0f}<extra></extra>"),
                         secondary_y=True,
                     )
@@ -1054,7 +1057,7 @@ def dashboard_page():
             base_cols = [c for c in ["Footfall", "Circulation", "Total Usage"] if c in ps.columns]
             if len(ps) > 1:
                 cols = st.columns(len(base_cols))
-                for col, metric, colr in zip(cols, base_cols, [BLUE, TEAL, GOLD]):
+                for col, metric, colr in zip(cols, base_cols, [AU_MAROON, AU_TEAL, AU_GOLD]):
                     with col:
                         with st.container(border=True):
                             panel_header(metric, "By period")
@@ -1069,16 +1072,16 @@ def dashboard_page():
     # =====================================================================
     with tab_ff:
         if ff_df.empty:
-            empty_state(data["footfall"], "Upload Footfall_YYYY.xlsx to view footfall statistics.", "footfall")
+            empty_state(data["footfall"], "footfall")
         else:
             total_visits = ff_df["Footfall"].sum()
             active_days = ff_df["Date"].dt.date.nunique()
             kpi_row(
                 [
-                    ("Total visits", n(total_visits), "All entries in selection", BLUE),
-                    ("Unique visitors", n(ff_df["Card_Number"].nunique()) if "Card_Number" in ff_df.columns else "—", "Distinct card numbers", TEAL),
-                    ("Active days", n(active_days), "Days with at least one visit", GOLD),
-                    ("Avg. visits / active day", n(total_visits / active_days) if active_days else "—", "Daily average", PURPLE),
+                    ("Total visits", n(total_visits), "All entries in selection", AU_MAROON),
+                    ("Unique visitors", n(ff_df["Card_Number"].nunique()) if "Card_Number" in ff_df.columns else "—", "Distinct card numbers", AU_TEAL),
+                    ("Active days", n(active_days), "Days with at least one visit", AU_GOLD),
+                    ("Avg. visits / active day", n(total_visits / active_days) if active_days else "—", "Daily average", AU_NAVY),
                 ]
             )
             st.write("")
@@ -1088,19 +1091,17 @@ def dashboard_page():
             with col_a:
                 with st.container(border=True):
                     panel_header(f"Monthly footfall — {cycle_name}", "Peak month highlighted in gold")
-                    column_chart(months, m_ff.values, "ff_monthly")
+                    column_chart(months, m_ff.values, "ff_monthly", color=AU_MAROON)
             with col_b:
                 with st.container(border=True):
                     if "Library_Location" in ff_df.columns:
                         panel_header("Footfall by location / floor", "Share of total visits")
                         loc = ff_df.groupby("Library_Location")["Footfall"].sum().sort_values(ascending=False)
-                        donut_chart(loc.index, loc.values, "ff_location", center_text=f"{n(loc.sum())}<br><span style='font-size:11px;color:#64748B'>visits</span>")
+                        donut_chart(loc.index, loc.values, "ff_location", center_text=f"{n(loc.sum())}<br>visits")
                     elif "Patron_Category" in ff_df.columns:
                         panel_header("Footfall by patron category", "Share of total visits")
                         pc = ff_df.groupby("Patron_Category")["Footfall"].sum().sort_values(ascending=False)
                         donut_chart(pc.index, pc.values, "ff_patron_donut", center_text=n(pc.sum()))
-                    else:
-                        st.info("Location / patron columns not found in the footfall data.")
 
             with st.container(border=True):
                 panel_header("Daily footfall trend", "Daily visits with 7-day rolling average")
@@ -1111,12 +1112,12 @@ def dashboard_page():
                 if selected_years:
                     keep &= cal[cycle_col].isin(selected_years)
                 keep = keep.to_numpy()
-                daily = daily.where(keep)  # filtered-out days stay blank, not zero
+                daily = daily.where(keep)
                 fig = go.Figure()
-                fig.add_bar(x=daily.index, y=daily.values, name="Daily visits", marker_color="#BFD5EE",
+                fig.add_bar(x=daily.index, y=daily.values, name="Daily visits", marker_color="rgba(139,30,36,0.28)",
                             hovertemplate="%{x|%d %b %Y}<br>%{y:,.0f} visits<extra></extra>")
                 fig.add_trace(go.Scatter(x=daily.index, y=daily.rolling(7, min_periods=1).mean().where(keep), name="7-day average",
-                                         mode="lines", line=dict(color=NAVY, width=2.6),
+                                         mode="lines", line=dict(color=AU_GOLD, width=2.6),
                                          hovertemplate="%{x|%d %b %Y}<br>Avg: %{y:,.0f}<extra></extra>"))
                 style_fig(fig, 340)
                 fig.update_xaxes(rangeslider=dict(visible=True, thickness=0.06))
@@ -1126,14 +1127,12 @@ def dashboard_page():
             with col_c:
                 with st.container(border=True):
                     panel_header("Footfall by school", "Top 15 schools / institutes")
-                    hbar_chart(ff_df.groupby("School_Name")["Footfall"].sum(), "ff_school", color=BLUE)
+                    hbar_chart(ff_df.groupby("School_Name")["Footfall"].sum(), "ff_school", color=AU_MAROON)
             with col_d:
                 with st.container(border=True):
                     if "Patron_Category" in ff_df.columns:
                         panel_header("Footfall by patron category")
-                        hbar_chart(ff_df.groupby("Patron_Category")["Footfall"].sum(), "ff_patron", color=TEAL)
-                    else:
-                        st.info("Patron_Category column not found in the footfall data.")
+                        hbar_chart(ff_df.groupby("Patron_Category")["Footfall"].sum(), "ff_patron", color=AU_TEAL)
 
             if "Gender" in ff_df.columns:
                 with st.container(border=True):
@@ -1151,7 +1150,7 @@ def dashboard_page():
                 fig = go.Figure(
                     go.Heatmap(
                         z=heat.values, x=heat.columns, y=heat.index,
-                        colorscale=[[0, "#EEF3FA"], [0.5, BLUE], [1, NAVY]], xgap=3, ygap=3,
+                        colorscale=[[0, "rgba(139,30,36,0.06)"], [0.5, AU_MAROON], [1, AU_NAVY]], xgap=3, ygap=3,
                         hovertemplate="%{y}, %{x}<br>%{z:,.0f} visits<extra></extra>",
                         colorbar=dict(title="Visits", thickness=12),
                     )
@@ -1165,15 +1164,15 @@ def dashboard_page():
     # =====================================================================
     with tab_tr:
         if tr_df.empty:
-            empty_state(data["transactions"], "Upload Transaction_YYYY.xlsx to view circulation statistics.", "circulation")
+            empty_state(data["transactions"], "circulation")
         else:
             co, ci, re_, tot = (tr_df[c].sum() for c in ["Checkout", "Checkin", "Renewal", "TOTAL"])
             kpi_row(
                 [
-                    ("Check-outs (issues)", n(co), "Books issued", BLUE),
-                    ("Check-ins (returns)", n(ci), "Books returned", TEAL),
-                    ("Renewals", n(re_), f"{re_ / co * 100:.1f}% of issues" if co else "", GOLD),
-                    ("Total circulation", n(tot), "All transactions", PURPLE),
+                    ("Check-outs (issues)", n(co), "Books issued", AU_MAROON),
+                    ("Check-ins (returns)", n(ci), "Books returned", AU_TEAL),
+                    ("Renewals", n(re_), f"{re_ / co * 100:.1f}% of issues" if co else "", AU_GOLD),
+                    ("Total circulation", n(tot), "All transactions", AU_NAVY),
                 ]
             )
             st.write("")
@@ -1194,7 +1193,7 @@ def dashboard_page():
                 with st.container(border=True):
                     panel_header("Transaction mix", "Share of each transaction type")
                     donut_chart(["Checkout", "Checkin", "Renewal"], [co, ci, re_], "tr_mix",
-                                center_text=f"{n(tot)}<br><span style='font-size:11px;color:#64748B'>total</span>",
+                                center_text=f"{n(tot)}<br>total",
                                 colors=[CIRC_COLORS[k] for k in ["Checkout", "Checkin", "Renewal"]], height=360)
 
             if "School_Name" in tr_df.columns:
@@ -1209,7 +1208,7 @@ def dashboard_page():
                                     hovertemplate=f"<b>%{{y}}</b><br>{c}: %{{x:,.0f}}<extra></extra>")
                     style_fig(fig, max(300, 36 * len(s_plot) + 80))
                     fig.update_layout(barmode="stack", bargap=0.25)
-                    fig.update_xaxes(showgrid=True, gridcolor=GRID)
+                    fig.update_xaxes(showgrid=True, gridcolor=GRID_RGBA)
                     fig.update_yaxes(showgrid=False)
                     show_chart(fig, "tr_school")
                     with st.expander("View full table"):
@@ -1232,15 +1231,15 @@ def dashboard_page():
     # =====================================================================
     with tab_us:
         if us_df.empty:
-            empty_state(data["total_usage"], "Upload Total_Usage_YYYY.xlsx to view Online & Physical resource usage.", "usage")
+            empty_state(data["total_usage"], "usage")
         else:
             cat_totals = us_df.groupby("Usage Category")["Total_Usage"].sum()
             online, physical, combined = cat_totals.get("Online Usage", 0), cat_totals.get("Physical Usage", 0), us_df["Total_Usage"].sum()
             kpi_row(
                 [
-                    ("Online usage", n(online), f"{online / combined * 100:.1f}% of total" if combined else "", BLUE),
-                    ("Physical usage", n(physical), f"{physical / combined * 100:.1f}% of total" if combined else "", GOLD),
-                    ("Combined usage", n(combined), "All resource interactions", NAVY),
+                    ("Online usage", n(online), f"{online / combined * 100:.1f}% of total" if combined else "", AU_MAROON),
+                    ("Physical usage", n(physical), f"{physical / combined * 100:.1f}% of total" if combined else "", AU_GOLD),
+                    ("Combined usage", n(combined), "All resource interactions", AU_NAVY),
                 ]
             )
             st.write("")
@@ -1255,7 +1254,7 @@ def dashboard_page():
                     )
                     fig = go.Figure()
                     for c in m_us.columns:
-                        fig.add_bar(x=months, y=m_us[c], name=c, marker_color=ONLINE_PHYSICAL.get(c, SLATE),
+                        fig.add_bar(x=months, y=m_us[c], name=c, marker_color=ONLINE_PHYSICAL.get(c, AU_SLATE),
                                     hovertemplate=f"<b>%{{x}}</b><br>{c}: %{{y:,.0f}}<extra></extra>")
                     style_fig(fig, 360)
                     fig.update_layout(barmode="group", bargap=0.22, bargroupgap=0.06)
@@ -1264,8 +1263,8 @@ def dashboard_page():
                 with st.container(border=True):
                     panel_header("Online / physical split")
                     donut_chart(cat_totals.index, cat_totals.values, "us_split",
-                                center_text=f"{n(combined)}<br><span style='font-size:11px;color:#64748B'>total</span>",
-                                colors=[ONLINE_PHYSICAL.get(c, SLATE) for c in cat_totals.index], height=360)
+                                center_text=f"{n(combined)}<br>total",
+                                colors=[ONLINE_PHYSICAL.get(c, AU_SLATE) for c in cat_totals.index], height=360)
 
             with st.container(border=True):
                 panel_header("Usage by service / resource type", "Top 15 resources, coloured by category")
@@ -1278,11 +1277,11 @@ def dashboard_page():
                 for catg in top["Usage Category"].unique():
                     sub = top[top["Usage Category"] == catg]
                     fig.add_bar(y=sub["Usage_Type"].astype(str), x=sub["Total_Usage"], orientation="h", name=catg,
-                                marker_color=ONLINE_PHYSICAL.get(catg, SLATE),
+                                marker_color=ONLINE_PHYSICAL.get(catg, AU_SLATE),
                                 text=sub["Total_Usage"], texttemplate="%{x:,.0f}", textposition="outside", cliponaxis=False,
                                 hovertemplate="<b>%{y}</b><br>%{x:,.0f}<extra></extra>")
                 style_fig(fig, max(300, 36 * len(top) + 80))
-                fig.update_xaxes(showgrid=True, gridcolor=GRID, range=[0, float(top["Total_Usage"].max()) * 1.18])
+                fig.update_xaxes(showgrid=True, gridcolor=GRID_RGBA, range=[0, float(top["Total_Usage"].max()) * 1.18])
                 fig.update_yaxes(showgrid=False, categoryorder="array", categoryarray=top["Usage_Type"].astype(str).tolist())
                 show_chart(fig, "us_services")
                 with st.expander("View full table"):
@@ -1293,17 +1292,17 @@ def dashboard_page():
     # =====================================================================
     with tab_st:
         if st_df.empty:
-            empty_state(data["students"], "Upload Total Student List.xlsx to view Membership and Face Registration adoption.", "student")
+            empty_state(data["students"], "student")
         else:
             total_stu = len(st_df)
             members = int((st_df["Membership Status"] == "Member").sum())
             face_reg = int((st_df["Face Registration Status"] == "Registered").sum())
             kpi_row(
                 [
-                    ("Total students", n(total_stu), "Enrolled in selection", NAVY),
-                    ("Library members", n(members), f"{members / total_stu * 100:.1f}% of students", BLUE),
-                    ("Face registered", n(face_reg), f"{face_reg / total_stu * 100:.1f}% of students", TEAL),
-                    ("Not yet members", n(total_stu - members), "Outreach opportunity", CORAL),
+                    ("Total students", n(total_stu), "Enrolled in selection", AU_NAVY),
+                    ("Library members", n(members), f"{members / total_stu * 100:.1f}% of students", AU_MAROON),
+                    ("Face registered", n(face_reg), f"{face_reg / total_stu * 100:.1f}% of students", AU_TEAL),
+                    ("Not yet members", n(total_stu - members), "Outreach opportunity", AU_GOLD),
                 ]
             )
             st.write("")
@@ -1316,7 +1315,7 @@ def dashboard_page():
                     fig = go.Figure(
                         go.Funnel(
                             y=["Enrolled", "Library members", "Face registered"], x=[total_stu, members, face_reg],
-                            marker=dict(color=[NAVY, BLUE, TEAL]), textinfo="value+percent initial",
+                            marker=dict(color=[AU_NAVY, AU_MAROON, AU_TEAL]), textinfo="value+percent initial",
                             hovertemplate="<b>%{y}</b><br>%{x:,.0f}<extra></extra>",
                         )
                     )
@@ -1328,14 +1327,14 @@ def dashboard_page():
                     sp = school_summary.sort_values("Membership %", ascending=True)
                     fig = go.Figure()
                     fig.add_bar(y=sp["School_Name"].astype(str), x=sp["Membership %"], name="Membership %", orientation="h",
-                                marker_color=BLUE, text=sp["Membership %"], texttemplate="%{x:.1f}%", textposition="outside",
+                                marker_color=AU_MAROON, text=sp["Membership %"], texttemplate="%{x:.1f}%", textposition="outside",
                                 cliponaxis=False, hovertemplate="<b>%{y}</b><br>Membership: %{x:.1f}%<extra></extra>")
                     fig.add_bar(y=sp["School_Name"].astype(str), x=sp["Face Reg %"], name="Face Reg %", orientation="h",
-                                marker_color=TEAL, text=sp["Face Reg %"], texttemplate="%{x:.1f}%", textposition="outside",
+                                marker_color=AU_TEAL, text=sp["Face Reg %"], texttemplate="%{x:.1f}%", textposition="outside",
                                 cliponaxis=False, hovertemplate="<b>%{y}</b><br>Face reg: %{x:.1f}%<extra></extra>")
                     style_fig(fig, max(360, 52 * len(sp) + 80))
                     fig.update_layout(barmode="group", bargap=0.3, bargroupgap=0.05)
-                    fig.update_xaxes(range=[0, 118], showgrid=True, gridcolor=GRID, ticksuffix="%")
+                    fig.update_xaxes(range=[0, 118], showgrid=True, gridcolor=GRID_RGBA, ticksuffix="%")
                     fig.update_yaxes(showgrid=False)
                     show_chart(fig, "st_school_rates")
 
@@ -1363,7 +1362,7 @@ def dashboard_page():
 
 
 # =====================================================================
-# 7. ADMIN CONSOLE  (separate page: /admin)
+# 7. ADMIN CONSOLE
 # =====================================================================
 def admin_login_view():
     sidebar_title("Administration", admin=True)
@@ -1386,7 +1385,7 @@ def admin_login_view():
                     st.session_state["is_admin"] = True
                     st.rerun()
                 else:
-                    time.sleep(1)  # slow down guessing
+                    time.sleep(1)
                     st.error("Incorrect password.")
             if not get_admin_password():
                 st.warning("No admin password is configured. Set `admin_password` in Secrets or the ADMIN_PASSWORD environment variable.")
@@ -1438,9 +1437,9 @@ def admin_page():
 
     st.markdown(
         hero_html("Administrator", "Library Data Console",
-                  ("Data is read from your Google Drive folder — check health and export aggregated reports. Changes appear on the public dashboard after the next refresh."
+                  ("Data is read from your Google Drive folder — check health and export aggregated reports."
                    if DATA_SOURCE == "gdrive" else
-                   "Upload annual workbooks, check data health and export aggregated reports. Changes go live on the public dashboard instantly."),
+                   "Upload annual workbooks, check data health and export aggregated reports."),
                   admin=True),
         unsafe_allow_html=True,
     )
@@ -1453,17 +1452,16 @@ def admin_page():
                 periods |= set(add_cycle_columns(data[k])["Academic_Year"].unique())
     kpi_row(
         [
-            ("Files in library", n(len(files)), "In the Google Drive folder" if DATA_SOURCE == "gdrive" else "In the library data store", NAVY),
-            ("Total records", n(total_records), "Across all datasets", BLUE),
-            ("Academic years covered", n(len(periods)), ", ".join(sorted(periods)[-3:]) if periods else "No data yet", TEAL),
-            ("Last updated", last_updated_text().split(",")[0], last_updated_text().split(", ")[-1] + " IST" if files else "", GOLD),
+            ("Files in library", n(len(files)), "In Google Drive" if DATA_SOURCE == "gdrive" else "In data store", AU_NAVY),
+            ("Total records", n(total_records), "Across all datasets", AU_MAROON),
+            ("Academic years covered", n(len(periods)), ", ".join(sorted(periods)[-3:]) if periods else "No data yet", AU_TEAL),
+            ("Last updated", last_updated_text().split(",")[0], last_updated_text().split(", ")[-1] + " IST" if files else "", AU_GOLD),
         ]
     )
     st.write("")
 
     t_up, t_health, t_exp = st.tabs(["Data source & files" if DATA_SOURCE == "gdrive" else "Upload & manage files", "Data health", "Reports & export"])
 
-    # ---------------- Data source & files ----------------
     with t_up:
         if st.session_state.get("flash"):
             st.success(st.session_state.pop("flash"))
@@ -1474,7 +1472,7 @@ def admin_page():
             with st.container(border=True):
                 if DATA_SOURCE == "gdrive":
                     ok = not st.session_state.get("drive_error")
-                    panel_header("Google Drive connection", "The dashboard reads Excel files from one Drive folder and its subfolders")
+                    panel_header("Google Drive connection", "Reads Excel files from Drive folder and subfolders")
                     st.markdown(
                         f"- **Status:** {'Connected' if ok else 'Problem — see error above'}\n"
                         f"- **Folder ID:** `{GDRIVE_FOLDER_ID}`\n"
@@ -1486,14 +1484,11 @@ def admin_page():
                         st.cache_data.clear()
                         st.session_state["flash"] = "Data refreshed from Google Drive."
                         st.rerun()
-                    st.caption("To update the dashboard, add or replace Excel files (.xlsx / .xls / Google Sheets) in aulibrary_dashboard or its subfolders. "
-                               "Changes appear within the refresh interval, or immediately after “Refresh now”.")
                 else:
-                    panel_header("Upload workbooks", "Footfall, Transactions, Total Usage and Student List — any number of years. Files are auto-detected.")
+                    panel_header("Upload workbooks", "Footfall, Transactions, Total Usage and Student List")
                     with st.form("upload_form", clear_on_submit=True):
                         ups = st.file_uploader("Excel files (.xlsx / .xls)", type=["xlsx", "xls"], accept_multiple_files=True)
                         submit = st.form_submit_button("Save to library", type="primary", **STRETCH)
-                    st.caption("Uploading a file with the same name replaces the existing one.")
                     if submit:
                         if not ups:
                             st.warning("Choose at least one file first.")
@@ -1504,21 +1499,14 @@ def admin_page():
                                 msg += ("  \n" if msg else "") + "Skipped: " + ", ".join(rejected)
                             st.session_state["flash"] = msg or "Nothing was saved."
                             st.rerun()
-                    st.info("Tip: connect Google Drive (see `secrets.toml.example`) so your data is stored permanently in your own Drive.")
         with c2:
             with st.container(border=True):
-                panel_header("Files in library", "What the public dashboard is currently built from")
+                panel_header("Files in library", "Active workbooks powering the dashboard")
                 files_table(files, data)
-        if DATA_SOURCE == "local":
-            st.caption(
-                f"Storage location: `{DATA_DIR}`. On hosts with temporary disks (e.g. Streamlit Community Cloud) files are cleared "
-                "when the app restarts — connect Google Drive to avoid losing data."
-            )
 
-    # ---------------- Data health ----------------
     with t_health:
         if not data:
-            st.info("Upload files to see data health checks.")
+            st.info("No files loaded yet.")
         else:
             if data["unrecognized"]:
                 st.warning("Skipped unrecognized sheets: " + ", ".join(data["unrecognized"]))
@@ -1527,9 +1515,9 @@ def admin_page():
                 show_df(data_health(data), hide_index=True)
 
             with st.container(border=True):
-                panel_header("Records per month", "Look for gaps or sudden drops that suggest missing uploads")
+                panel_header("Records per month", "Check for gaps or missing uploads")
                 fig = go.Figure()
-                for key, colr in [("footfall", BLUE), ("transactions", TEAL), ("total_usage", GOLD)]:
+                for key, colr in [("footfall", AU_MAROON), ("transactions", AU_TEAL), ("total_usage", AU_GOLD)]:
                     df = data[key]
                     if df.empty:
                         continue
@@ -1540,28 +1528,12 @@ def admin_page():
                 style_fig(fig, 340)
                 show_chart(fig, "admin_coverage")
 
-            optional = {"footfall": ["Library_Location", "Patron_Category", "Gender", "Card_Number"],
-                        "transactions": ["School_Name", "Patron_Category", "Gender"],
-                        "students": ["Gender"]}
-            notes = []
-            for key, cols in optional.items():
-                if not data[key].empty:
-                    missing = [c for c in cols if c not in data[key].columns]
-                    if missing:
-                        notes.append(f"**{DATASETS[key]}**: missing optional column(s) {', '.join(missing)} — related charts are hidden.")
-            if notes:
-                with st.container(border=True):
-                    panel_header("Optional columns")
-                    for t in notes:
-                        st.markdown("- " + t)
-
-    # ---------------- Reports & export ----------------
     with t_exp:
         if not data:
-            st.info("Upload files to generate reports.")
+            st.info("No files loaded yet.")
         else:
             with st.container(border=True):
-                panel_header("Aggregated NAAC / annual summary", "School- and category-level totals only. Patron names, card numbers, contact details, caste and suspension notes are never included.")
+                panel_header("Aggregated NAAC / annual summary", "School- and category-level totals only (no personal patron identifiers).")
                 e1, e2 = st.columns(2)
                 cyc = e1.selectbox("Year type", list(CYCLES))
                 ccol = CYCLES[cyc][0]
@@ -1579,12 +1551,12 @@ def admin_page():
 
 
 # =====================================================================
-# 8. NAVIGATION  (public dashboard at "/", admin console at "/admin")
+# 8. NAVIGATION
 # =====================================================================
 DASH_PAGE = st.Page(dashboard_page, title="Dashboard", default=True)
 ADMIN_PAGE = st.Page(admin_page, title="Admin Console", url_path="admin")
 try:
     pg = st.navigation([DASH_PAGE, ADMIN_PAGE], position="hidden")
-except TypeError:  # older Streamlit: nav cannot be hidden
+except TypeError:
     pg = st.navigation([DASH_PAGE, ADMIN_PAGE])
 pg.run()
