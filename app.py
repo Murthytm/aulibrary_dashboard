@@ -1,8 +1,8 @@
 """
 Alliance University Central Library — Usage Statistics Dashboard
 Brand design aligned with alliance.edu.in, transparent header logo,
-sticky active-filter bar below header, chart-only public dashboard,
-automatic Light/Dark theme support, and recursive Google Drive sync.
+sticky top navigation bar, sticky active-filter section (only when filters are active),
+chart-only public dashboard, automatic Light/Dark theme support, and recursive Google Drive sync.
 
 Requires: streamlit>=1.36, plotly>=5.20, pandas, openpyxl, Pillow
 """
@@ -55,6 +55,8 @@ CAT_COLORS = [STD_BLUE, STD_ORANGE, STD_GREEN, STD_RED, STD_PURPLE, STD_TEAL, ST
 ONLINE_PHYSICAL = {"Online Usage": STD_BLUE, "Physical Usage": STD_ORANGE}
 CIRC_COLORS = {"Checkout": STD_BLUE, "Checkin": STD_GREEN, "Renewal": STD_ORANGE}
 
+HEADER_H = 74
+
 st.markdown(
     f"""
 <style>
@@ -65,6 +67,7 @@ st.markdown(
     --au-maroon-dark: {AU_MAROON_DARK};
     --au-navy: {AU_NAVY};
     --au-gold: {AU_GOLD};
+    --header-h: {HEADER_H}px;
     --card-bg: var(--secondary-background-color, rgba(128,128,128,.07));
     --page-bg: var(--background-color, #ffffff);
     --fg: var(--text-color, #1E293B);
@@ -76,7 +79,7 @@ html, body, [class*="css"], .stMarkdown, button, input {{
     font-family: 'Inter', 'Segoe UI', sans-serif;
 }}
 .block-container, [data-testid="stMainBlockContainer"] {{
-    padding: 0.75rem clamp(.75rem, 2.2vw, 2.4rem) 3rem !important;
+    padding: 0.65rem clamp(.75rem, 2.2vw, 2.4rem) 3rem !important;
     max-width: 100% !important;
     width: 100%;
 }}
@@ -90,19 +93,29 @@ html, body, [class*="css"], .stMarkdown, button, input {{
     display: none !important; visibility: hidden !important; height: 0 !important;
 }}
 
-/* ---------- Fixed full-width website header ---------- */
+/* ---------- Always-visible sticky top navigation header ---------- */
 .site-header {{
-    position: fixed; top: 0; left: 0; right: 0; height: 74px; z-index: 999999;
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    height: var(--header-h) !important;
+    z-index: 999999 !important;
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
     padding: 0 24px;
     background: var(--page-bg);
     color: var(--fg);
     border-bottom: 3px solid var(--au-gold);
     box-shadow: 0 2px 12px rgba(0, 0, 0, 0.14);
+    transform: none !important;
+    visibility: visible !important;
 }}
 .site-brand {{ display: flex; align-items: center; gap: 14px; min-width: 0; }}
 .site-logo {{ display: flex; align-items: center; }}
-.site-logo img {{ max-height: 52px; max-width: 260px; width: auto; object-fit: contain; display: block; }}
+.site-logo img {{ max-height: 50px; max-width: 260px; width: auto; object-fit: contain; display: block; }}
 .site-name {{ border-left: 1px solid var(--border); padding-left: 14px; min-width: 0; }}
 .site-name b {{ display: block; color: var(--fg); font-size: 1.05rem; line-height: 1.25; }}
 .site-name span {{ display: block; color: var(--muted); font-size: .78rem; }}
@@ -114,7 +127,13 @@ html, body, [class*="css"], .stMarkdown, button, input {{
 .site-nav a:hover {{ background: var(--card-bg); border-color: var(--border); }}
 .site-nav a.active {{ background: var(--au-maroon); color: #fff !important; }}
 
-[data-testid="stAppViewContainer"] {{ top: 74px !important; }}
+[data-testid="stAppViewContainer"] {{
+    padding-top: var(--header-h) !important;
+    overflow: visible !important;
+}}
+[data-testid="stMain"] {{
+    overflow: visible !important;
+}}
 
 /* ---------- Fixed left filter panel ---------- */
 [data-testid="stSidebarCollapseButton"], [data-testid="stSidebarCollapsedControl"],
@@ -123,7 +142,8 @@ html, body, [class*="css"], .stMarkdown, button, input {{
 section[data-testid="stSidebar"] {{
     display: block !important; visibility: visible !important; transform: none !important;
     margin-left: 0 !important; left: 0 !important; width: 295px !important; min-width: 295px !important;
-    max-width: 295px !important; height: 100% !important;
+    max-width: 295px !important; height: calc(100vh - var(--header-h)) !important;
+    top: var(--header-h) !important;
     background: var(--card-bg); border-right: 1px solid var(--border);
 }}
 section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
@@ -131,38 +151,34 @@ section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
 [data-testid="stSidebarUserContent"] {{ padding-top: .4rem !important; }}
 .side-title {{ color: var(--fg); font-weight: 700; font-size: 1.02rem; padding-bottom: 8px; border-bottom: 2px solid var(--au-gold); }}
 
-/* ---------- Hero banner ---------- */
-.hero {{
-    background: linear-gradient(120deg, {AU_MAROON_DARK} 0%, {AU_MAROON} 55%, {AU_NAVY} 100%);
-    margin: -0.75rem calc(-1 * clamp(.75rem, 2.2vw, 2.4rem)) 10px;
-    padding: 24px clamp(.75rem, 2.2vw, 2.4rem); position: relative; overflow: hidden; color: #fff;
-}}
-.hero:after {{
-    content: ""; position: absolute; right: -70px; top: -80px; width: 260px; height: 260px;
-    border-radius: 50%; background: rgba(212, 155, 39, .22);
-}}
-.hero .eyebrow {{ font-size: .75rem; letter-spacing: .14em; text-transform: uppercase; color: #F7D88B; font-weight: 600; }}
-.hero .title {{ font-size: 1.82rem; font-weight: 700; letter-spacing: -.01em; margin: 3px 0; line-height: 1.2; color: #fff; }}
-.hero .sub {{ color: rgba(255,255,255,.88); font-size: .92rem; margin: 0; }}
-.hero.admin {{ background: linear-gradient(120deg, #0B192C 0%, {AU_NAVY} 60%, #1E3A5F 100%); }}
 .admin-badge {{
     display:inline-block; background: rgba(212,155,39,.2); color: var(--au-gold);
     border: 1px solid var(--au-gold); border-radius:999px;
     padding:2px 10px; font-size:.68rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; margin-top:6px;
 }}
 
-/* ---------- Sticky active-filter strip anchored directly under header ---------- */
+/* ---------- Sticky active-filter bar at top (only shown when filters are selected) ---------- */
 .sticky-filters {{
-    position: sticky; top: 74px; z-index: 9990;
-    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-    padding: 9px 14px; margin-bottom: 14px;
+    position: -webkit-sticky;
+    position: sticky;
+    top: var(--header-h);
+    z-index: 9990;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
     background: var(--page-bg);
     border: 1px solid var(--border);
     border-left: 4px solid var(--au-maroon);
     border-radius: 10px;
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.10);
 }}
-.sf-label {{ font-size: .73rem; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin-right: 2px; }}
+.sf-label {{
+    font-size: .73rem; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .07em; color: var(--muted); margin-right: 2px;
+}}
 .sf-chip {{
     display: inline-flex; align-items: center; gap: 5px;
     background: var(--card-bg); color: var(--fg);
@@ -203,7 +219,6 @@ section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
     .site-name {{ display: none; }}
     .site-logo img {{ max-width: 170px; max-height: 44px; }}
     .site-nav a {{ padding: 7px 9px; font-size: .78rem; }}
-    .sticky-filters {{ top: 74px; }}
     [data-testid="stAppViewContainer"] {{ flex-direction: column !important; }}
     section[data-testid="stSidebar"] {{
         position: relative !important; top: 0 !important; width: 100% !important; min-width: 100% !important;
@@ -418,16 +433,8 @@ def site_header(active: str) -> None:
     )
 
 
-def hero_html(eyebrow: str, title: str, sub: str, admin: bool = False) -> str:
-    cls = "hero admin" if admin else "hero"
-    return (
-        f'<div class="{cls}"><div class="eyebrow">{eyebrow}</div>'
-        f'<div class="title">{title}</div><p class="sub">{sub}</p></div>'
-    )
-
-
 def render_sticky_filter_bar(active_items: list[tuple[str, list[str]]]) -> None:
-    """Sticky bar directly under the header showing ONLY actively selected filters."""
+    """Sticky bar at the top showing ONLY when one or more filters are actively selected."""
     chips = []
     for label, vals in active_items:
         if vals:
@@ -943,11 +950,6 @@ def dashboard_page():
     site_header("dashboard")
     data = get_data()
     if not data:
-        st.markdown(
-            hero_html("Alliance University", "Central Library Usage Statistics",
-                      "Footfall, circulation, e-resource usage and membership at a glance."),
-            unsafe_allow_html=True,
-        )
         st.info("The dashboard is being updated. Please check back shortly.")
         st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
         return
@@ -994,13 +996,7 @@ def dashboard_page():
     st.sidebar.caption(f"Last updated: {last_updated_text()}")
     st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
 
-    st.markdown(
-        hero_html("Alliance University", "Central Library Usage Statistics",
-                  "Footfall, circulation, e-resource usage and membership at a glance."),
-        unsafe_allow_html=True,
-    )
-
-    # Sticky filter strip: ONLY actively selected filter values
+    # Sticky active filter bar at top: ONLY shown when filters are selected
     active_filters = [
         (cycle_name, selected_years),
         ("Quarter", selected_quarters),
@@ -1400,15 +1396,10 @@ def dashboard_page():
 def admin_login_view():
     sidebar_title("Administration", admin=True)
     st.sidebar.page_link(DASH_PAGE, label="← Back to public dashboard")
-    st.markdown(
-        hero_html("Restricted area", "Administrator sign-in",
-                  "Upload data, manage files and download NAAC / annual reports.", admin=True),
-        unsafe_allow_html=True,
-    )
     _, mid, _ = st.columns([1, 1.3, 1])
     with mid:
         with st.container(border=True):
-            panel_header("Sign in", "Enter the administrator password to continue.")
+            panel_header("Administrator sign-in", "Enter the administrator password to continue.")
             with st.form("admin_login"):
                 pwd = st.text_input("Admin password", type="password")
                 ok = st.form_submit_button("Sign in", type="primary", **STRETCH)
@@ -1467,15 +1458,6 @@ def admin_page():
         files = file_infos()
     except Exception:
         files = []
-
-    st.markdown(
-        hero_html("Administrator", "Library Data Console",
-                  ("Data is read from your Google Drive folder — check health and export aggregated reports."
-                   if DATA_SOURCE == "gdrive" else
-                   "Upload annual workbooks, check data health and export aggregated reports."),
-                  admin=True),
-        unsafe_allow_html=True,
-    )
 
     total_records = sum(len(data[k]) for k in DATASETS) if data else 0
     periods = set()
