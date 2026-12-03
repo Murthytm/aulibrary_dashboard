@@ -262,7 +262,6 @@ def donut_chart(labels, values, key, center_text="", colors=None, height=340):
     show_chart(fig, key)
 
 
-
 def hero_html(eyebrow: str, title: str, sub: str, pills=(), admin: bool = False) -> str:
     pills_html = "".join(f'<span class="pill">{p}</span>' for p in pills)
     cls = "hero admin" if admin else "hero"
@@ -280,7 +279,6 @@ def sidebar_brand(admin: bool = False) -> None:
 
 
 STRETCH = {"width": "stretch"} if _NEW_WIDTH_API else {"use_container_width": True}
-
 
 
 # =====================================================================
@@ -402,7 +400,6 @@ def period_summary(ff, tr, us, cycle_col) -> pd.DataFrame:
     return out
 
 
-
 # =====================================================================
 # 4. SERVER-SIDE DATA STORE  (admin writes, public dashboard reads)
 # =====================================================================
@@ -464,6 +461,7 @@ DRIVE_TTL = max(60, int(float(_secret("drive_refresh_minutes", 10)) * 60))
 MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MIME_XLS = "application/vnd.ms-excel"
 MIME_GSHEET = "application/vnd.google-apps.spreadsheet"
+MIME_FOLDER = "application/vnd.google-apps.folder"
 
 
 def drive_service_email() -> str:
@@ -486,17 +484,49 @@ def _drive_service():
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 
 
+def _list_subfolders(svc, root_id: str) -> list:
+    """Return [root_id] plus all nested subfolder IDs inside root_id."""
+    folder_ids = [root_id]
+    queue = [root_id]
+    while queue:
+        parent = queue.pop(0)
+        token = None
+        while True:
+            resp = svc.files().list(
+                q=f"'{parent}' in parents and mimeType = '{MIME_FOLDER}' and trashed = false",
+                pageSize=100,
+                pageToken=token,
+                fields="nextPageToken, files(id, name)",
+                supportsAllDrives=True,
+                includeItemsFromAllDrives=True,
+            ).execute()
+            for f in resp.get("files", []):
+                folder_ids.append(f["id"])
+                queue.append(f["id"])
+            token = resp.get("nextPageToken")
+            if not token:
+                break
+    return folder_ids
+
+
 @st.cache_data(ttl=DRIVE_TTL, show_spinner="Checking Google Drive…")
 def _drive_list(folder_id: str) -> list:
     svc = _drive_service()
-    q = (f"'{folder_id}' in parents and trashed = false and "
-         f"(mimeType = '{MIME_XLSX}' or mimeType = '{MIME_XLS}' or mimeType = '{MIME_GSHEET}')")
+    all_folders = _list_subfolders(svc, folder_id)
+    parents_clause = " or ".join(f"'{fid}' in parents" for fid in all_folders)
+    q = (
+        f"({parents_clause}) and trashed = false and "
+        f"(mimeType = '{MIME_XLSX}' or mimeType = '{MIME_XLS}' or mimeType = '{MIME_GSHEET}')"
+    )
     items, token = [], None
     while True:
         resp = svc.files().list(
-            q=q, pageSize=100, pageToken=token,
+            q=q,
+            pageSize=100,
+            pageToken=token,
             fields="nextPageToken, files(id, name, mimeType, modifiedTime, size)",
-            supportsAllDrives=True, includeItemsFromAllDrives=True,
+            supportsAllDrives=True,
+            includeItemsFromAllDrives=True,
         ).execute()
         items += resp.get("files", [])
         token = resp.get("nextPageToken")
@@ -744,7 +774,6 @@ def dashboard_page():
         if "School_Name" in st_df.columns:
             st_df = st_df[st_df["School_Name"].isin(selected_schools)]
 
-
     st.sidebar.divider()
     st.sidebar.caption(f"Data last updated: {last_updated_text()}")
     st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
@@ -789,7 +818,6 @@ def dashboard_page():
     # TAB 0 — OVERVIEW
     # =====================================================================
     with tab_ov:
-        # ---- Auto-generated insights ----
         insights = []
         if not ff_df.empty and ff_df["Footfall"].sum() > 0:
             m = ff_df.groupby("MonthName")["Footfall"].sum().reindex(months, fill_value=0)
@@ -814,7 +842,6 @@ def dashboard_page():
                     col.markdown(insight_card(lab, val, note), unsafe_allow_html=True)
             st.write("")
 
-        # ---- Visits vs borrowing ----
         with st.container(border=True):
             panel_header("Visits vs. borrowing", f"Monthly footfall (bars) against circulation (line) — {cycle_name.lower()} order")
             if ff_df.empty and tr_df.empty:
@@ -838,7 +865,6 @@ def dashboard_page():
                 fig.update_yaxes(title_text="Circulation", secondary_y=True, showgrid=False, rangemode="tozero")
                 show_chart(fig, "ov_visits_vs_borrowing")
 
-        # ---- Period-over-period ----
         section_header(f"{cycle_name}-on-{cycle_name.split()[0]} comparison")
         ps = period_summary(ff_df, tr_df, us_df, cycle_col)
         if ps.empty:
@@ -1132,7 +1158,6 @@ def dashboard_page():
                     show_df(deg_summary, hide_index=True, column_config={**pct_cfg, "Degree": "Degree"})
 
 
-
 # =====================================================================
 # 7. ADMIN CONSOLE  (separate page: /admin)
 # =====================================================================
@@ -1244,7 +1269,7 @@ def admin_page():
             with st.container(border=True):
                 if DATA_SOURCE == "gdrive":
                     ok = not st.session_state.get("drive_error")
-                    panel_header("Google Drive connection", "The dashboard reads Excel files from one Drive folder")
+                    panel_header("Google Drive connection", "The dashboard reads Excel files from one Drive folder and its subfolders")
                     st.markdown(
                         f"- **Status:** {'Connected' if ok else 'Problem — see error above'}\n"
                         f"- **Folder ID:** `{GDRIVE_FOLDER_ID}`\n"
@@ -1256,7 +1281,7 @@ def admin_page():
                         st.cache_data.clear()
                         st.session_state["flash"] = "Data refreshed from Google Drive."
                         st.rerun()
-                    st.caption("To update the dashboard, add or replace Excel files (.xlsx / .xls / Google Sheets) in the Drive folder. "
+                    st.caption("To update the dashboard, add or replace Excel files (.xlsx / .xls / Google Sheets) in aulibrary_dashboard or its subfolders. "
                                "Changes appear within the refresh interval, or immediately after “Refresh now”.")
                 else:
                     panel_header("Upload workbooks", "Footfall, Transactions, Total Usage and Student List — any number of years. Files are auto-detected.")
