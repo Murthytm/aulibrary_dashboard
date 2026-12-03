@@ -7,6 +7,10 @@ Requires: streamlit>=1.36, plotly>=5.20, pandas, openpyxl
 from io import BytesIO
 import hmac
 import os
+import re
+import time
+from datetime import datetime
+from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -72,6 +76,13 @@ html, body, [class*="css"], .stMarkdown, button, input {{ font-family: 'Inter', 
     display: inline-block; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.25);
     color: #fff; padding: 4px 12px; border-radius: 999px; font-size: .78rem; font-weight: 500; margin-right: 8px;
 }}
+
+/* ---------- Admin console variant ---------- */
+.hero.admin {{ background: linear-gradient(120deg, #0F172A 0%, #1E293B 55%, #334155 100%); }}
+.hero.admin:after {{ background: rgba(251,191,36,.18); }}
+.hero.admin .eyebrow {{ color: #FBBF24; }}
+.admin-badge {{ display:inline-block; background:#FEF3C7; color:#92400E; border:1px solid #FCD34D; border-radius:999px;
+    padding:2px 10px; font-size:.7rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; margin-top:6px; }}
 
 /* ---------- KPI cards ---------- */
 .kpi {{
@@ -197,7 +208,7 @@ def n(x) -> str:
 
 def empty_state(raw_df: pd.DataFrame, upload_hint: str, what: str) -> None:
     if raw_df.empty:
-        st.info(upload_hint)
+        st.info(f"{what.capitalize()} data is not available yet.")
     else:
         st.info(f"No {what} records match the current filters. Try widening the period or school selection.")
 
@@ -251,43 +262,25 @@ def donut_chart(labels, values, key, center_text="", colors=None, height=340):
     show_chart(fig, key)
 
 
-# =====================================================================
-# 2. ADMIN LOGIN (sidebar)
-# =====================================================================
-st.sidebar.markdown(
-    '<div class="brand"><div class="b1">Alliance University<br>Central Library</div>'
-    '<div class="b2">Usage Statistics Dashboard</div></div>',
-    unsafe_allow_html=True,
-)
 
-if "is_admin" not in st.session_state:
-    st.session_state["is_admin"] = False
+def hero_html(eyebrow: str, title: str, sub: str, pills=(), admin: bool = False) -> str:
+    pills_html = "".join(f'<span class="pill">{p}</span>' for p in pills)
+    cls = "hero admin" if admin else "hero"
+    return (f'<div class="{cls}"><div class="eyebrow">{eyebrow}</div><div class="title">{title}</div>'
+            f'<p class="sub">{sub}</p>{pills_html}</div>')
 
 
-def get_admin_password() -> str:
-    try:
-        if "admin_password" in st.secrets:
-            return str(st.secrets["admin_password"])
-    except Exception:
-        pass
-    return os.environ.get("ADMIN_PASSWORD", "")
+def sidebar_brand(admin: bool = False) -> None:
+    badge = '<div class="admin-badge">Admin console</div>' if admin else ""
+    st.sidebar.markdown(
+        '<div class="brand"><div class="b1">Alliance University<br>Central Library</div>'
+        f'<div class="b2">Usage Statistics Dashboard</div>{badge}</div>',
+        unsafe_allow_html=True,
+    )
 
 
-with st.sidebar.expander("Admin access", expanded=not st.session_state["is_admin"]):
-    if not st.session_state["is_admin"]:
-        pwd = st.text_input("Admin password", type="password")
-        if st.button("Login as Admin", use_container_width=True):
-            expected = get_admin_password()
-            if pwd and expected and hmac.compare_digest(pwd.encode(), expected.encode()):
-                st.session_state["is_admin"] = True
-                st.rerun()
-            else:
-                st.error("Invalid password, or admin_password is not set in Secrets.")
-    else:
-        st.success("Admin logged in")
-        if st.button("Logout", use_container_width=True):
-            st.session_state["is_admin"] = False
-            st.rerun()
+STRETCH = {"width": "stretch"} if _NEW_WIDTH_API else {"use_container_width": True}
+
 
 
 # =====================================================================
@@ -298,8 +291,12 @@ def classify_and_parse(uploaded_files) -> dict:
 
     for f in uploaded_files:
         raw = f.getvalue()
-        xl = pd.ExcelFile(BytesIO(raw))
         fname = f.name
+        try:
+            xl = pd.ExcelFile(BytesIO(raw))
+        except Exception:
+            unrecognized.append(f"{fname} -> (unreadable file)")
+            continue
 
         for sheet in xl.sheet_names:
             df = xl.parse(sheet)
@@ -405,515 +402,958 @@ def period_summary(ff, tr, us, cycle_col) -> pd.DataFrame:
     return out
 
 
+
 # =====================================================================
-# 4. ADMIN UPLOADER
+# 4. SERVER-SIDE DATA STORE  (admin writes, public dashboard reads)
 # =====================================================================
-if st.session_state["is_admin"]:
-    st.sidebar.subheader("Upload data")
-    uploads = st.sidebar.file_uploader(
-        "Annual Excel workbooks (Footfall, Transactions, Usage, Student List)",
-        type=["xlsx", "xls"],
-        accept_multiple_files=True,
+DATA_DIR = Path(os.environ.get("LIBRARY_DATA_DIR", "library_data"))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+ALLOWED_EXT = (".xlsx", ".xls")
+DATASETS = {
+    "footfall": "Footfall",
+    "transactions": "Circulation transactions",
+    "total_usage": "Online & physical usage",
+    "students": "Student list",
+}
+try:
+    from zoneinfo import ZoneInfo
+    IST = ZoneInfo("Asia/Kolkata")
+except Exception:  # pragma: no cover
+    IST = None
+
+
+class DiskFile:
+    """Adapter so locally stored files look like Streamlit uploads."""
+
+    def __init__(self, path: Path):
+        self.name = path.name
+        self._path = path
+
+    def getvalue(self) -> bytes:
+        return self._path.read_bytes()
+
+
+class MemFile:
+    """Adapter for files downloaded into memory (Google Drive)."""
+
+    def __init__(self, name: str, raw: bytes):
+        self.name = name
+        self._raw = raw
+
+    def getvalue(self) -> bytes:
+        return self._raw
+
+
+# ---------- Google Drive configuration (Streamlit Secrets) ----------
+def _secret(name: str, default=None):
+    try:
+        return st.secrets[name] if name in st.secrets else default
+    except Exception:
+        return default
+
+
+def _folder_id(raw) -> str:
+    m = re.search(r"folders/([A-Za-z0-9_-]+)", str(raw))
+    return m.group(1) if m else str(raw).strip()
+
+
+GDRIVE_FOLDER_ID = _folder_id(_secret("gdrive_folder_id", "")) if _secret("gdrive_folder_id") else ""
+GDRIVE_ENABLED = bool(GDRIVE_FOLDER_ID and _secret("gcp_service_account"))
+DATA_SOURCE = "gdrive" if GDRIVE_ENABLED else "local"
+DRIVE_TTL = max(60, int(float(_secret("drive_refresh_minutes", 10)) * 60))
+MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MIME_XLS = "application/vnd.ms-excel"
+MIME_GSHEET = "application/vnd.google-apps.spreadsheet"
+
+
+def drive_service_email() -> str:
+    try:
+        return str(st.secrets["gcp_service_account"]["client_email"])
+    except Exception:
+        return "—"
+
+
+def _drive_service():
+    """Fresh read-only Drive client (clients are not thread-safe, so none is shared)."""
+    from google.oauth2 import service_account
+    from googleapiclient.discovery import build
+
+    info = dict(st.secrets["gcp_service_account"])
+    info["private_key"] = str(info.get("private_key", "")).replace("\\n", "\n")
+    creds = service_account.Credentials.from_service_account_info(
+        info, scopes=["https://www.googleapis.com/auth/drive.readonly"]
     )
-    if uploads:
-        st.session_state["parsed_data"] = classify_and_parse(uploads)
-        st.session_state["uploaded_names"] = [u.name for u in uploads]
+    return build("drive", "v3", credentials=creds, cache_discovery=False)
 
-data = st.session_state.get("parsed_data")
 
-# ---------- Empty state ----------
-if not data:
+@st.cache_data(ttl=DRIVE_TTL, show_spinner="Checking Google Drive…")
+def _drive_list(folder_id: str) -> list:
+    svc = _drive_service()
+    q = (f"'{folder_id}' in parents and trashed = false and "
+         f"(mimeType = '{MIME_XLSX}' or mimeType = '{MIME_XLS}' or mimeType = '{MIME_GSHEET}')")
+    items, token = [], None
+    while True:
+        resp = svc.files().list(
+            q=q, pageSize=100, pageToken=token,
+            fields="nextPageToken, files(id, name, mimeType, modifiedTime, size)",
+            supportsAllDrives=True, includeItemsFromAllDrives=True,
+        ).execute()
+        items += resp.get("files", [])
+        token = resp.get("nextPageToken")
+        if not token:
+            break
+    return sorted(items, key=lambda i: i["name"].lower())
+
+
+def _drive_download(svc, item: dict) -> bytes:
+    from googleapiclient.http import MediaIoBaseDownload
+
+    if item["mimeType"] == MIME_GSHEET:  # native Google Sheet -> export as .xlsx
+        req = svc.files().export_media(fileId=item["id"], mimeType=MIME_XLSX)
+    else:
+        req = svc.files().get_media(fileId=item["id"], supportsAllDrives=True)
+    buf = BytesIO()
+    downloader = MediaIoBaseDownload(buf, req, chunksize=8 * 1024 * 1024)
+    done = False
+    while not done:
+        _, done = downloader.next_chunk()
+    return buf.getvalue()
+
+
+@st.cache_data(show_spinner="Loading library data from Google Drive…")
+def _load_drive(signature: tuple) -> dict:
+    """signature = ((id, modifiedTime, name, mimeType), ...) — re-runs only when a file changes."""
+    svc = _drive_service()
+    files = []
+    for fid, _mod, name, mime in signature:
+        raw = _drive_download(svc, {"id": fid, "mimeType": mime})
+        if not name.lower().endswith(ALLOWED_EXT):
+            name += ".xlsx"  # exported Google Sheets
+        files.append(MemFile(name, raw))
+    return classify_and_parse(files)
+
+
+# ---------- Local-disk fallback (used when Drive is not configured) ----------
+def stored_files() -> list:
+    return sorted(p for p in DATA_DIR.iterdir() if p.is_file() and p.suffix.lower() in ALLOWED_EXT)
+
+
+def data_signature() -> tuple:
+    return tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in stored_files())
+
+
+@st.cache_data(show_spinner="Loading library data…")
+def _load(signature: tuple) -> dict:
+    return classify_and_parse([DiskFile(DATA_DIR / name) for name, _, _ in signature])
+
+
+# ---------- Unified access ----------
+def _iso_ts(s: str) -> float:
+    return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+
+
+def file_infos() -> list:
+    """[{name, size, ts}] for whichever source is active."""
+    if DATA_SOURCE == "gdrive":
+        return [{"name": i["name"], "size": int(i.get("size") or 0), "ts": _iso_ts(i["modifiedTime"])}
+                for i in _drive_list(GDRIVE_FOLDER_ID)]
+    return [{"name": p.name, "size": p.stat().st_size, "ts": p.stat().st_mtime} for p in stored_files()]
+
+
+def get_data():
+    if DATA_SOURCE == "gdrive":
+        try:
+            items = _drive_list(GDRIVE_FOLDER_ID)
+            st.session_state.pop("drive_error", None)
+            if not items:
+                return None
+            sig = tuple((i["id"], i["modifiedTime"], i["name"], i["mimeType"]) for i in items)
+            return _load_drive(sig)
+        except Exception as e:  # network, permission, quota ...
+            st.session_state["drive_error"] = f"{type(e).__name__}: {e}"
+            return None
+    sig = data_signature()
+    return _load(sig) if sig else None
+
+
+def fmt_ts(ts: float) -> str:
+    return datetime.fromtimestamp(ts, IST).strftime("%d %b %Y, %H:%M")
+
+
+def last_updated_text() -> str:
+    try:
+        infos = file_infos()
+    except Exception:
+        return "—"
+    return fmt_ts(max(i["ts"] for i in infos)) if infos else "—"
+
+
+def safe_name(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._ -]", "_", Path(name).name)
+
+
+def save_uploads(uploads) -> tuple:
+    saved, rejected = [], []
+    for f in uploads:
+        raw = f.getvalue()
+        name = safe_name(f.name)
+        if not name.lower().endswith(ALLOWED_EXT):
+            rejected.append(f"{f.name} (not an Excel file)")
+            continue
+        try:
+            pd.ExcelFile(BytesIO(raw))
+        except Exception:
+            rejected.append(f"{f.name} (could not be read)")
+            continue
+        (DATA_DIR / name).write_bytes(raw)
+        saved.append(name)
+    return saved, rejected
+
+
+def file_inventory(data) -> pd.DataFrame:
+    rows = []
+    for key, label in DATASETS.items():
+        df = data[key]
+        if df.empty:
+            continue
+        for fname, g in df.groupby("_Source_File"):
+            rows.append({"File": fname, "Dataset": label, "Records": len(g)})
+    return pd.DataFrame(rows)
+
+
+def fmt_d(x) -> str:
+    return x.strftime("%d %b %Y") if pd.notna(x) else "—"
+
+
+def data_health(data) -> pd.DataFrame:
+    rows = []
+    for key, label in DATASETS.items():
+        df = data[key]
+        if df.empty:
+            rows.append({"Dataset": label, "Records": 0, "From": "—", "To": "—", "Invalid / missing dates": "—"})
+        elif "Date" in df.columns:
+            rows.append({"Dataset": label, "Records": len(df), "From": fmt_d(df["Date"].min()),
+                         "To": fmt_d(df["Date"].max()), "Invalid / missing dates": int(df["Date"].isna().sum())})
+        else:
+            rows.append({"Dataset": label, "Records": len(df), "From": "n/a", "To": "n/a", "Invalid / missing dates": "n/a"})
+    return pd.DataFrame(rows)
+
+
+def build_summary_workbook(data, cycle_col: str, periods: list) -> bytes:
+    """Aggregated, PII-free summary workbook."""
+    def prep(key):
+        df = add_cycle_columns(data[key]) if not data[key].empty else pd.DataFrame()
+        if not df.empty and periods:
+            df = df[df[cycle_col].isin(periods)]
+        return df
+
+    ff, tr, us, stu = prep("footfall"), prep("transactions"), prep("total_usage"), data["students"]
+
+    def keys(df, extra):
+        return [cycle_col] + [c for c in extra if c in df.columns]
+
+    buf = BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        if not ff.empty:
+            ff.groupby(keys(ff, ["School_Name", "Patron_Category"]), dropna=False)["Footfall"].sum().reset_index().to_excel(
+                writer, index=False, sheet_name="Footfall_Summary")
+        if not tr.empty:
+            tr.groupby(keys(tr, ["School_Name", "Patron_Category"]), dropna=False)[["Checkout", "Checkin", "Renewal", "TOTAL"]].sum().reset_index().to_excel(
+                writer, index=False, sheet_name="Transactions_Summary")
+        if not us.empty:
+            us.groupby([cycle_col, "Usage Category", "Usage_Type"], dropna=False)["Total_Usage"].sum().reset_index().to_excel(
+                writer, index=False, sheet_name="Usage_Summary")
+        if not stu.empty:
+            summarise_students(stu, "School_Name").to_excel(writer, index=False, sheet_name="Student_Summary")
+        if not writer.sheets:
+            pd.DataFrame({"Note": ["No data available"]}).to_excel(writer, index=False, sheet_name="Empty")
+    return buf.getvalue()
+
+
+# =====================================================================
+# 5. ADMIN AUTH
+# =====================================================================
+if "is_admin" not in st.session_state:
+    st.session_state["is_admin"] = False
+
+
+def get_admin_password() -> str:
+    try:
+        if "admin_password" in st.secrets:
+            return str(st.secrets["admin_password"])
+    except Exception:
+        pass
+    return os.environ.get("ADMIN_PASSWORD", "")
+
+
+# =====================================================================
+# 6. PUBLIC DASHBOARD  (what everyone sees)
+# =====================================================================
+def dashboard_page():
+    sidebar_brand()
+    data = get_data()
+    if not data:
+        st.markdown(
+            hero_html("Alliance University", "Central Library — Usage Statistics",
+                      "Footfall, circulation, e-resource usage and membership at a glance."),
+            unsafe_allow_html=True,
+        )
+        st.info("The dashboard is being updated. Please check back shortly.")
+        st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
+        return
+
+    st.sidebar.header("Reporting cycle & filters")
+    cycle = st.sidebar.radio(
+        "Reporting cycle",
+        ["Academic Year (Jul–Jun)", "Financial Year (Apr–Mar)", "Calendar Year (Jan–Dec)"],
+    )
+    cycle_col = "Academic_Year" if cycle.startswith("Academic") else ("Financial_Year" if cycle.startswith("Financial") else "Calendar_Year")
+    cycle_name = cycle.split(" (")[0]
+
+    ff_df = add_cycle_columns(data["footfall"]) if not data["footfall"].empty else pd.DataFrame()
+    tr_df = add_cycle_columns(data["transactions"]) if not data["transactions"].empty else pd.DataFrame()
+    us_df = add_cycle_columns(data["total_usage"]) if not data["total_usage"].empty else pd.DataFrame()
+    st_df = data["students"].copy()
+
+    available_periods = sorted(
+        set(ff_df[cycle_col].unique() if not ff_df.empty else [])
+        | set(tr_df[cycle_col].unique() if not tr_df.empty else [])
+        | set(us_df[cycle_col].unique() if not us_df.empty else [])
+    )
+    selected_periods = st.sidebar.multiselect(f"Select {cycle_name}", available_periods, default=available_periods)
+
+    if selected_periods:
+        if not ff_df.empty:
+            ff_df = ff_df[ff_df[cycle_col].isin(selected_periods)]
+        if not tr_df.empty:
+            tr_df = tr_df[tr_df[cycle_col].isin(selected_periods)]
+        if not us_df.empty:
+            us_df = us_df[us_df[cycle_col].isin(selected_periods)]
+
+    all_schools = sorted(
+        set(ff_df["School_Name"].dropna().unique() if "School_Name" in ff_df.columns else [])
+        | set(tr_df["School_Name"].dropna().unique() if "School_Name" in tr_df.columns else [])
+        | set(st_df["School_Name"].dropna().unique() if "School_Name" in st_df.columns else [])
+    )
+    selected_schools = st.sidebar.multiselect("Filter School / Institute", all_schools)
+    if selected_schools:
+        if "School_Name" in ff_df.columns:
+            ff_df = ff_df[ff_df["School_Name"].isin(selected_schools)]
+        if "School_Name" in tr_df.columns:
+            tr_df = tr_df[tr_df["School_Name"].isin(selected_schools)]
+        if "School_Name" in st_df.columns:
+            st_df = st_df[st_df["School_Name"].isin(selected_schools)]
+
+
+    st.sidebar.divider()
+    st.sidebar.caption(f"Data last updated: {last_updated_text()}")
+    st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
+
+    months = month_order_labels(cycle)
+
+    if not selected_periods:
+        period_label = "All periods"
+    elif len(selected_periods) <= 3:
+        period_label = ", ".join(selected_periods)
+    else:
+        period_label = f"{selected_periods[0]} → {selected_periods[-1]} ({len(selected_periods)} periods)"
+    school_label = "All schools" if not selected_schools else f"{len(selected_schools)} school(s) selected"
+
     st.markdown(
-        """
-<div class="hero">
-  <div class="eyebrow">Alliance University</div>
-  <div class="title">Central Library — Usage Statistics</div>
-  <p class="sub">Footfall, circulation, e-resource usage and membership — in one place.</p>
-</div>
-""",
+        hero_html("Alliance University", "Central Library — Usage Statistics",
+                  "Footfall, circulation, e-resource usage and membership at a glance.",
+                  pills=[cycle_name, period_label, school_label]),
         unsafe_allow_html=True,
     )
-    c1, c2, c3 = st.columns(3)
-    c1.markdown(kpi_card("Step 1", "Log in", "Open <b>Admin access</b> in the sidebar", BLUE), unsafe_allow_html=True)
-    c2.markdown(kpi_card("Step 2", "Upload", "Add annual .xlsx files — any number of years", TEAL), unsafe_allow_html=True)
-    c3.markdown(kpi_card("Step 3", "Explore", "Files are auto-detected, merged and visualised", GOLD), unsafe_allow_html=True)
-    st.stop()
 
-if data["unrecognized"]:
-    st.warning("Skipped unrecognized sheets: " + ", ".join(data["unrecognized"]))
+    kpi_row(
+        [
+            ("Total footfall", n(ff_df["Footfall"].sum()) if not ff_df.empty else "—", "Library visits recorded", BLUE),
+            ("Circulation", n(tr_df["TOTAL"].sum()) if not tr_df.empty else "—", "Issues + returns + renewals", TEAL),
+            ("Online & physical usage", n(us_df["Total_Usage"].sum()) if not us_df.empty else "—", "Resource interactions", GOLD),
+            (
+                "Enrolled students",
+                n(len(st_df)) if not st_df.empty else "—",
+                f"{(st_df['Membership Status'] == 'Member').mean() * 100:.1f}% are library members" if not st_df.empty else "",
+                PURPLE,
+            ),
+        ]
+    )
+    st.write("")
 
-# =====================================================================
-# 5. FILTERS (sidebar)
-# =====================================================================
-st.sidebar.header("Reporting cycle & filters")
-cycle = st.sidebar.radio(
-    "Reporting cycle",
-    ["Academic Year (Jul–Jun)", "Financial Year (Apr–Mar)", "Calendar Year (Jan–Dec)"],
-)
-cycle_col = "Academic_Year" if cycle.startswith("Academic") else ("Financial_Year" if cycle.startswith("Financial") else "Calendar_Year")
-cycle_name = cycle.split(" (")[0]
+    tab_ov, tab_ff, tab_tr, tab_us, tab_st = st.tabs(
+        ["Overview", "Footfall", "Circulation", "Online vs. Physical Usage", "Membership & Face Reg"]
+    )
 
-ff_df = add_cycle_columns(data["footfall"]) if not data["footfall"].empty else pd.DataFrame()
-tr_df = add_cycle_columns(data["transactions"]) if not data["transactions"].empty else pd.DataFrame()
-us_df = add_cycle_columns(data["total_usage"]) if not data["total_usage"].empty else pd.DataFrame()
-st_df = data["students"].copy()
+    # =====================================================================
+    # TAB 0 — OVERVIEW
+    # =====================================================================
+    with tab_ov:
+        # ---- Auto-generated insights ----
+        insights = []
+        if not ff_df.empty and ff_df["Footfall"].sum() > 0:
+            m = ff_df.groupby("MonthName")["Footfall"].sum().reindex(months, fill_value=0)
+            insights.append(("Busiest month", m.idxmax(), f"{m.max() / m.sum() * 100:.1f}% of all visits · {n(m.max())}"))
+            s = ff_df.groupby("School_Name")["Footfall"].sum().sort_values(ascending=False)
+            if not s.empty:
+                insights.append(("Most active school", str(s.index[0]), f"{s.iloc[0] / s.sum() * 100:.1f}% of footfall"))
+        if not tr_df.empty and tr_df["TOTAL"].sum() > 0:
+            m = tr_df.groupby("MonthName")["TOTAL"].sum().reindex(months, fill_value=0)
+            insights.append(("Peak circulation month", m.idxmax(), f"{n(m.max())} transactions"))
+        if not us_df.empty and us_df["Total_Usage"].sum() > 0:
+            ct = us_df.groupby("Usage Category")["Total_Usage"].sum()
+            online = ct.get("Online Usage", 0) / ct.sum() * 100
+            insights.append(("Online share of usage", f"{online:.1f}%", f"Physical usage: {100 - online:.1f}%"))
+        if not st_df.empty:
+            face = (st_df["Face Registration Status"] == "Registered").mean() * 100
+            insights.append(("Face registration", f"{face:.1f}%", "of enrolled students registered"))
+        if insights:
+            for i in range(0, len(insights), 4):
+                cols = st.columns(4)
+                for col, (lab, val, note) in zip(cols, insights[i:i + 4]):
+                    col.markdown(insight_card(lab, val, note), unsafe_allow_html=True)
+            st.write("")
 
-available_periods = sorted(
-    set(ff_df[cycle_col].unique() if not ff_df.empty else [])
-    | set(tr_df[cycle_col].unique() if not tr_df.empty else [])
-    | set(us_df[cycle_col].unique() if not us_df.empty else [])
-)
-selected_periods = st.sidebar.multiselect(f"Select {cycle_name}", available_periods, default=available_periods)
+        # ---- Visits vs borrowing ----
+        with st.container(border=True):
+            panel_header("Visits vs. borrowing", f"Monthly footfall (bars) against circulation (line) — {cycle_name.lower()} order")
+            if ff_df.empty and tr_df.empty:
+                st.info("Upload Footfall and Transaction workbooks to compare visits with borrowing.")
+            else:
+                fig = make_subplots(specs=[[{"secondary_y": True}]])
+                if not ff_df.empty:
+                    m_ff = ff_df.groupby("MonthName")["Footfall"].sum().reindex(months, fill_value=0)
+                    fig.add_bar(x=months, y=m_ff.values, name="Footfall", marker_color=BLUE, opacity=0.9,
+                                hovertemplate="<b>%{x}</b><br>Footfall: %{y:,.0f}<extra></extra>")
+                if not tr_df.empty:
+                    m_tr = tr_df.groupby("MonthName")["TOTAL"].sum().reindex(months, fill_value=0)
+                    fig.add_trace(
+                        go.Scatter(x=months, y=m_tr.values, name="Circulation", mode="lines+markers",
+                                   line=dict(color=GOLD, width=3), marker=dict(size=8, line=dict(color="white", width=1.5)),
+                                   hovertemplate="<b>%{x}</b><br>Circulation: %{y:,.0f}<extra></extra>"),
+                        secondary_y=True,
+                    )
+                style_fig(fig, 380)
+                fig.update_yaxes(title_text="Footfall", secondary_y=False, rangemode="tozero")
+                fig.update_yaxes(title_text="Circulation", secondary_y=True, showgrid=False, rangemode="tozero")
+                show_chart(fig, "ov_visits_vs_borrowing")
 
-if selected_periods:
-    if not ff_df.empty:
-        ff_df = ff_df[ff_df[cycle_col].isin(selected_periods)]
-    if not tr_df.empty:
-        tr_df = tr_df[tr_df[cycle_col].isin(selected_periods)]
-    if not us_df.empty:
-        us_df = us_df[us_df[cycle_col].isin(selected_periods)]
-
-all_schools = sorted(
-    set(ff_df["School_Name"].dropna().unique() if "School_Name" in ff_df.columns else [])
-    | set(tr_df["School_Name"].dropna().unique() if "School_Name" in tr_df.columns else [])
-    | set(st_df["School_Name"].dropna().unique() if "School_Name" in st_df.columns else [])
-)
-selected_schools = st.sidebar.multiselect("Filter School / Institute", all_schools)
-if selected_schools:
-    if "School_Name" in ff_df.columns:
-        ff_df = ff_df[ff_df["School_Name"].isin(selected_schools)]
-    if "School_Name" in tr_df.columns:
-        tr_df = tr_df[tr_df["School_Name"].isin(selected_schools)]
-    if "School_Name" in st_df.columns:
-        st_df = st_df[st_df["School_Name"].isin(selected_schools)]
-
-if st.session_state.get("uploaded_names"):
-    with st.sidebar.expander(f"Loaded files ({len(st.session_state['uploaded_names'])})"):
-        for name in st.session_state["uploaded_names"]:
-            st.caption(name)
-
-months = month_order_labels(cycle)
-
-# =====================================================================
-# 6. HERO + KPI STRIP
-# =====================================================================
-if not selected_periods:
-    period_label = "All periods"
-elif len(selected_periods) <= 3:
-    period_label = ", ".join(selected_periods)
-else:
-    period_label = f"{selected_periods[0]} → {selected_periods[-1]} ({len(selected_periods)} periods)"
-school_label = "All schools" if not selected_schools else f"{len(selected_schools)} school(s) selected"
-
-st.markdown(
-    f"""
-<div class="hero">
-  <div class="eyebrow">Alliance University</div>
-  <div class="title">Central Library — Usage Statistics</div>
-  <p class="sub">Footfall, circulation, e-resource usage and membership at a glance.</p>
-  <span class="pill">{cycle_name}</span><span class="pill">{period_label}</span><span class="pill">{school_label}</span>
-</div>
-""",
-    unsafe_allow_html=True,
-)
-
-kpi_row(
-    [
-        ("Total footfall", n(ff_df["Footfall"].sum()) if not ff_df.empty else "—", "Library visits recorded", BLUE),
-        ("Circulation", n(tr_df["TOTAL"].sum()) if not tr_df.empty else "—", "Issues + returns + renewals", TEAL),
-        ("Online & physical usage", n(us_df["Total_Usage"].sum()) if not us_df.empty else "—", "Resource interactions", GOLD),
-        (
-            "Enrolled students",
-            n(len(st_df)) if not st_df.empty else "—",
-            f"{(st_df['Membership Status'] == 'Member').mean() * 100:.1f}% are library members" if not st_df.empty else "",
-            PURPLE,
-        ),
-    ]
-)
-st.write("")
-
-tab_ov, tab_ff, tab_tr, tab_us, tab_st = st.tabs(
-    ["Overview", "Footfall", "Circulation", "Online vs. Physical Usage", "Membership & Face Reg"]
-)
-
-# =====================================================================
-# TAB 0 — OVERVIEW
-# =====================================================================
-with tab_ov:
-    # ---- Auto-generated insights ----
-    insights = []
-    if not ff_df.empty and ff_df["Footfall"].sum() > 0:
-        m = ff_df.groupby("MonthName")["Footfall"].sum().reindex(months, fill_value=0)
-        insights.append(("Busiest month", m.idxmax(), f"{m.max() / m.sum() * 100:.1f}% of all visits · {n(m.max())}"))
-        s = ff_df.groupby("School_Name")["Footfall"].sum().sort_values(ascending=False)
-        if not s.empty:
-            insights.append(("Most active school", str(s.index[0]), f"{s.iloc[0] / s.sum() * 100:.1f}% of footfall"))
-    if not tr_df.empty and tr_df["TOTAL"].sum() > 0:
-        m = tr_df.groupby("MonthName")["TOTAL"].sum().reindex(months, fill_value=0)
-        insights.append(("Peak circulation month", m.idxmax(), f"{n(m.max())} transactions"))
-    if not us_df.empty and us_df["Total_Usage"].sum() > 0:
-        ct = us_df.groupby("Usage Category")["Total_Usage"].sum()
-        online = ct.get("Online Usage", 0) / ct.sum() * 100
-        insights.append(("Online share of usage", f"{online:.1f}%", f"Physical usage: {100 - online:.1f}%"))
-    if not st_df.empty:
-        face = (st_df["Face Registration Status"] == "Registered").mean() * 100
-        insights.append(("Face registration", f"{face:.1f}%", "of enrolled students registered"))
-    if insights:
-        for i in range(0, len(insights), 4):
-            cols = st.columns(4)
-            for col, (lab, val, note) in zip(cols, insights[i:i + 4]):
-                col.markdown(insight_card(lab, val, note), unsafe_allow_html=True)
-        st.write("")
-
-    # ---- Visits vs borrowing ----
-    with st.container(border=True):
-        panel_header("Visits vs. borrowing", f"Monthly footfall (bars) against circulation (line) — {cycle_name.lower()} order")
-        if ff_df.empty and tr_df.empty:
-            st.info("Upload Footfall and Transaction workbooks to compare visits with borrowing.")
+        # ---- Period-over-period ----
+        section_header(f"{cycle_name}-on-{cycle_name.split()[0]} comparison")
+        ps = period_summary(ff_df, tr_df, us_df, cycle_col)
+        if ps.empty:
+            st.info("No data available for period comparison.")
         else:
-            fig = make_subplots(specs=[[{"secondary_y": True}]])
-            if not ff_df.empty:
-                m_ff = ff_df.groupby("MonthName")["Footfall"].sum().reindex(months, fill_value=0)
-                fig.add_bar(x=months, y=m_ff.values, name="Footfall", marker_color=BLUE, opacity=0.9,
-                            hovertemplate="<b>%{x}</b><br>Footfall: %{y:,.0f}<extra></extra>")
-            if not tr_df.empty:
-                m_tr = tr_df.groupby("MonthName")["TOTAL"].sum().reindex(months, fill_value=0)
-                fig.add_trace(
-                    go.Scatter(x=months, y=m_tr.values, name="Circulation", mode="lines+markers",
-                               line=dict(color=GOLD, width=3), marker=dict(size=8, line=dict(color="white", width=1.5)),
-                               hovertemplate="<b>%{x}</b><br>Circulation: %{y:,.0f}<extra></extra>"),
-                    secondary_y=True,
-                )
-            style_fig(fig, 380)
-            fig.update_yaxes(title_text="Footfall", secondary_y=False, rangemode="tozero")
-            fig.update_yaxes(title_text="Circulation", secondary_y=True, showgrid=False, rangemode="tozero")
-            show_chart(fig, "ov_visits_vs_borrowing")
+            base_cols = [c for c in ["Footfall", "Circulation", "Total Usage"] if c in ps.columns]
+            if len(ps) > 1:
+                cols = st.columns(len(base_cols))
+                for col, metric, colr in zip(cols, base_cols, [BLUE, TEAL, GOLD]):
+                    with col:
+                        with st.container(border=True):
+                            panel_header(metric, "By period")
+                            column_chart(ps.index.tolist(), ps[metric].fillna(0).tolist(), f"ov_period_{metric}",
+                                         height=260, highlight_peak=False, color=colr)
+            cfg = {c: st.column_config.NumberColumn(c, format="%d") for c in base_cols}
+            cfg.update({f"{c} YoY %": st.column_config.NumberColumn(f"{c} YoY %", format="%+.1f%%") for c in base_cols})
+            show_df(ps, column_config=cfg)
 
-    # ---- Period-over-period ----
-    section_header(f"{cycle_name}-on-{cycle_name.split()[0]} comparison")
-    ps = period_summary(ff_df, tr_df, us_df, cycle_col)
-    if ps.empty:
-        st.info("No data available for period comparison.")
-    else:
-        base_cols = [c for c in ["Footfall", "Circulation", "Total Usage"] if c in ps.columns]
-        if len(ps) > 1:
-            cols = st.columns(len(base_cols))
-            for col, metric, colr in zip(cols, base_cols, [BLUE, TEAL, GOLD]):
-                with col:
-                    with st.container(border=True):
-                        panel_header(metric, "By period")
-                        column_chart(ps.index.tolist(), ps[metric].fillna(0).tolist(), f"ov_period_{metric}",
-                                     height=260, highlight_peak=False, color=colr)
-        cfg = {c: st.column_config.NumberColumn(c, format="%d") for c in base_cols}
-        cfg.update({f"{c} YoY %": st.column_config.NumberColumn(f"{c} YoY %", format="%+.1f%%") for c in base_cols})
-        show_df(ps, column_config=cfg)
-
-# =====================================================================
-# TAB 1 — FOOTFALL
-# =====================================================================
-with tab_ff:
-    if ff_df.empty:
-        empty_state(data["footfall"], "Upload Footfall_YYYY.xlsx to view footfall statistics.", "footfall")
-    else:
-        total_visits = ff_df["Footfall"].sum()
-        active_days = ff_df["Date"].dt.date.nunique()
-        kpi_row(
-            [
-                ("Total visits", n(total_visits), "All entries in selection", BLUE),
-                ("Unique visitors", n(ff_df["Card_Number"].nunique()) if "Card_Number" in ff_df.columns else "—", "Distinct card numbers", TEAL),
-                ("Active days", n(active_days), "Days with at least one visit", GOLD),
-                ("Avg. visits / active day", n(total_visits / active_days) if active_days else "—", "Daily average", PURPLE),
-            ]
-        )
-        st.write("")
-
-        m_ff = ff_df.groupby("MonthName")["Footfall"].sum().reindex(months, fill_value=0)
-        col_a, col_b = st.columns([3, 2])
-        with col_a:
-            with st.container(border=True):
-                panel_header(f"Monthly footfall — {cycle_name}", "Peak month highlighted in gold")
-                column_chart(months, m_ff.values, "ff_monthly")
-        with col_b:
-            with st.container(border=True):
-                if "Library_Location" in ff_df.columns:
-                    panel_header("Footfall by location / floor", "Share of total visits")
-                    loc = ff_df.groupby("Library_Location")["Footfall"].sum().sort_values(ascending=False)
-                    donut_chart(loc.index, loc.values, "ff_location", center_text=f"{n(loc.sum())}<br><span style='font-size:11px;color:#64748B'>visits</span>")
-                elif "Patron_Category" in ff_df.columns:
-                    panel_header("Footfall by patron category", "Share of total visits")
-                    pc = ff_df.groupby("Patron_Category")["Footfall"].sum().sort_values(ascending=False)
-                    donut_chart(pc.index, pc.values, "ff_patron_donut", center_text=n(pc.sum()))
-                else:
-                    st.info("Location / patron columns not found in the footfall data.")
-
-        with st.container(border=True):
-            panel_header("Daily footfall trend", "Daily visits with 7-day rolling average")
-            daily = ff_df.groupby(ff_df["Date"].dt.normalize())["Footfall"].sum().sort_index()
-            daily = daily.asfreq("D", fill_value=0)
-            fig = go.Figure()
-            fig.add_bar(x=daily.index, y=daily.values, name="Daily visits", marker_color="#BFD5EE",
-                        hovertemplate="%{x|%d %b %Y}<br>%{y:,.0f} visits<extra></extra>")
-            fig.add_trace(go.Scatter(x=daily.index, y=daily.rolling(7, min_periods=1).mean(), name="7-day average",
-                                     mode="lines", line=dict(color=NAVY, width=2.6),
-                                     hovertemplate="%{x|%d %b %Y}<br>Avg: %{y:,.0f}<extra></extra>"))
-            style_fig(fig, 340)
-            fig.update_xaxes(rangeslider=dict(visible=True, thickness=0.06))
-            show_chart(fig, "ff_daily")
-
-        col_c, col_d = st.columns(2)
-        with col_c:
-            with st.container(border=True):
-                panel_header("Footfall by school", "Top 15 schools / institutes")
-                hbar_chart(ff_df.groupby("School_Name")["Footfall"].sum(), "ff_school", color=BLUE)
-        with col_d:
-            with st.container(border=True):
-                if "Patron_Category" in ff_df.columns:
-                    panel_header("Footfall by patron category")
-                    hbar_chart(ff_df.groupby("Patron_Category")["Footfall"].sum(), "ff_patron", color=TEAL)
-                else:
-                    st.info("Patron_Category column not found in the footfall data.")
-
-        with st.container(border=True):
-            panel_header("When do patrons visit?", "Weekday × month heatmap of total visits")
-            wk = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-            heat = (
-                ff_df.pivot_table(index="Weekday", columns="MonthName", values="Footfall", aggfunc="sum", fill_value=0)
-                .reindex(index=wk, columns=months, fill_value=0)
+    # =====================================================================
+    # TAB 1 — FOOTFALL
+    # =====================================================================
+    with tab_ff:
+        if ff_df.empty:
+            empty_state(data["footfall"], "Upload Footfall_YYYY.xlsx to view footfall statistics.", "footfall")
+        else:
+            total_visits = ff_df["Footfall"].sum()
+            active_days = ff_df["Date"].dt.date.nunique()
+            kpi_row(
+                [
+                    ("Total visits", n(total_visits), "All entries in selection", BLUE),
+                    ("Unique visitors", n(ff_df["Card_Number"].nunique()) if "Card_Number" in ff_df.columns else "—", "Distinct card numbers", TEAL),
+                    ("Active days", n(active_days), "Days with at least one visit", GOLD),
+                    ("Avg. visits / active day", n(total_visits / active_days) if active_days else "—", "Daily average", PURPLE),
+                ]
             )
-            fig = go.Figure(
-                go.Heatmap(
-                    z=heat.values, x=heat.columns, y=heat.index,
-                    colorscale=[[0, "#EEF3FA"], [0.5, BLUE], [1, NAVY]], xgap=3, ygap=3,
-                    hovertemplate="%{y}, %{x}<br>%{z:,.0f} visits<extra></extra>",
-                    colorbar=dict(title="Visits", thickness=12),
+            st.write("")
+
+            m_ff = ff_df.groupby("MonthName")["Footfall"].sum().reindex(months, fill_value=0)
+            col_a, col_b = st.columns([3, 2])
+            with col_a:
+                with st.container(border=True):
+                    panel_header(f"Monthly footfall — {cycle_name}", "Peak month highlighted in gold")
+                    column_chart(months, m_ff.values, "ff_monthly")
+            with col_b:
+                with st.container(border=True):
+                    if "Library_Location" in ff_df.columns:
+                        panel_header("Footfall by location / floor", "Share of total visits")
+                        loc = ff_df.groupby("Library_Location")["Footfall"].sum().sort_values(ascending=False)
+                        donut_chart(loc.index, loc.values, "ff_location", center_text=f"{n(loc.sum())}<br><span style='font-size:11px;color:#64748B'>visits</span>")
+                    elif "Patron_Category" in ff_df.columns:
+                        panel_header("Footfall by patron category", "Share of total visits")
+                        pc = ff_df.groupby("Patron_Category")["Footfall"].sum().sort_values(ascending=False)
+                        donut_chart(pc.index, pc.values, "ff_patron_donut", center_text=n(pc.sum()))
+                    else:
+                        st.info("Location / patron columns not found in the footfall data.")
+
+            with st.container(border=True):
+                panel_header("Daily footfall trend", "Daily visits with 7-day rolling average")
+                daily = ff_df.groupby(ff_df["Date"].dt.normalize())["Footfall"].sum().sort_index()
+                daily = daily.asfreq("D", fill_value=0)
+                fig = go.Figure()
+                fig.add_bar(x=daily.index, y=daily.values, name="Daily visits", marker_color="#BFD5EE",
+                            hovertemplate="%{x|%d %b %Y}<br>%{y:,.0f} visits<extra></extra>")
+                fig.add_trace(go.Scatter(x=daily.index, y=daily.rolling(7, min_periods=1).mean(), name="7-day average",
+                                         mode="lines", line=dict(color=NAVY, width=2.6),
+                                         hovertemplate="%{x|%d %b %Y}<br>Avg: %{y:,.0f}<extra></extra>"))
+                style_fig(fig, 340)
+                fig.update_xaxes(rangeslider=dict(visible=True, thickness=0.06))
+                show_chart(fig, "ff_daily")
+
+            col_c, col_d = st.columns(2)
+            with col_c:
+                with st.container(border=True):
+                    panel_header("Footfall by school", "Top 15 schools / institutes")
+                    hbar_chart(ff_df.groupby("School_Name")["Footfall"].sum(), "ff_school", color=BLUE)
+            with col_d:
+                with st.container(border=True):
+                    if "Patron_Category" in ff_df.columns:
+                        panel_header("Footfall by patron category")
+                        hbar_chart(ff_df.groupby("Patron_Category")["Footfall"].sum(), "ff_patron", color=TEAL)
+                    else:
+                        st.info("Patron_Category column not found in the footfall data.")
+
+            with st.container(border=True):
+                panel_header("When do patrons visit?", "Weekday × month heatmap of total visits")
+                wk = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                heat = (
+                    ff_df.pivot_table(index="Weekday", columns="MonthName", values="Footfall", aggfunc="sum", fill_value=0)
+                    .reindex(index=wk, columns=months, fill_value=0)
                 )
-            )
-            style_fig(fig, 320, legend=False)
-            fig.update_yaxes(autorange="reversed", showgrid=False)
-            show_chart(fig, "ff_heatmap")
-
-# =====================================================================
-# TAB 2 — CIRCULATION
-# =====================================================================
-with tab_tr:
-    if tr_df.empty:
-        empty_state(data["transactions"], "Upload Transaction_YYYY.xlsx to view circulation statistics.", "circulation")
-    else:
-        co, ci, re_, tot = (tr_df[c].sum() for c in ["Checkout", "Checkin", "Renewal", "TOTAL"])
-        kpi_row(
-            [
-                ("Check-outs (issues)", n(co), "Books issued", BLUE),
-                ("Check-ins (returns)", n(ci), "Books returned", TEAL),
-                ("Renewals", n(re_), f"{re_ / co * 100:.1f}% of issues" if co else "", GOLD),
-                ("Total circulation", n(tot), "All transactions", PURPLE),
-            ]
-        )
-        st.write("")
-
-        col_a, col_b = st.columns([3, 2])
-        with col_a:
-            with st.container(border=True):
-                panel_header(f"Monthly circulation — {cycle_name}", "Check-outs, check-ins and renewals")
-                m_tr = tr_df.groupby("MonthName")[["Checkout", "Checkin", "Renewal"]].sum().reindex(months, fill_value=0)
-                fig = go.Figure()
-                for c in ["Checkout", "Checkin", "Renewal"]:
-                    fig.add_bar(x=months, y=m_tr[c], name=c, marker_color=CIRC_COLORS[c],
-                                hovertemplate=f"<b>%{{x}}</b><br>{c}: %{{y:,.0f}}<extra></extra>")
-                style_fig(fig, 360)
-                fig.update_layout(barmode="group", bargap=0.22, bargroupgap=0.06)
-                show_chart(fig, "tr_monthly")
-        with col_b:
-            with st.container(border=True):
-                panel_header("Transaction mix", "Share of each transaction type")
-                donut_chart(["Checkout", "Checkin", "Renewal"], [co, ci, re_], "tr_mix",
-                            center_text=f"{n(tot)}<br><span style='font-size:11px;color:#64748B'>total</span>",
-                            colors=[CIRC_COLORS[k] for k in ["Checkout", "Checkin", "Renewal"]], height=360)
-
-        if "School_Name" in tr_df.columns:
-            with st.container(border=True):
-                panel_header("Transactions by school", "Stacked by transaction type, sorted by total")
-                s_tr = tr_df.groupby("School_Name")[["Checkout", "Checkin", "Renewal"]].sum()
-                s_tr["Total"] = s_tr.sum(axis=1)
-                s_plot = s_tr.sort_values("Total", ascending=True).tail(15)
-                fig = go.Figure()
-                for c in ["Checkout", "Checkin", "Renewal"]:
-                    fig.add_bar(y=s_plot.index.astype(str), x=s_plot[c], name=c, orientation="h", marker_color=CIRC_COLORS[c],
-                                hovertemplate=f"<b>%{{y}}</b><br>{c}: %{{x:,.0f}}<extra></extra>")
-                style_fig(fig, max(300, 36 * len(s_plot) + 80))
-                fig.update_layout(barmode="stack", bargap=0.25)
-                fig.update_xaxes(showgrid=True, gridcolor=GRID)
-                fig.update_yaxes(showgrid=False)
-                show_chart(fig, "tr_school")
-                with st.expander("View full table"):
-                    show_df(s_tr.sort_values("Total", ascending=False))
-
-        if "Patron_Category" in tr_df.columns:
-            with st.container(border=True):
-                panel_header("Transactions by patron category")
-                p_tr = tr_df.groupby("Patron_Category")[["Checkout", "Checkin", "Renewal", "TOTAL"]].sum()
-                show_df(p_tr.sort_values("TOTAL", ascending=False))
-
-# =====================================================================
-# TAB 3 — ONLINE VS PHYSICAL USAGE
-# =====================================================================
-with tab_us:
-    if us_df.empty:
-        empty_state(data["total_usage"], "Upload Total_Usage_YYYY.xlsx to view Online & Physical resource usage.", "usage")
-    else:
-        cat_totals = us_df.groupby("Usage Category")["Total_Usage"].sum()
-        online, physical, combined = cat_totals.get("Online Usage", 0), cat_totals.get("Physical Usage", 0), us_df["Total_Usage"].sum()
-        kpi_row(
-            [
-                ("Online usage", n(online), f"{online / combined * 100:.1f}% of total" if combined else "", BLUE),
-                ("Physical usage", n(physical), f"{physical / combined * 100:.1f}% of total" if combined else "", GOLD),
-                ("Combined usage", n(combined), "All resource interactions", NAVY),
-            ]
-        )
-        st.write("")
-
-        col_a, col_b = st.columns([3, 2])
-        with col_a:
-            with st.container(border=True):
-                panel_header(f"Monthly online vs. physical usage — {cycle_name}")
-                m_us = (
-                    us_df.pivot_table(index="MonthName", columns="Usage Category", values="Total_Usage", aggfunc="sum", fill_value=0)
-                    .reindex(months, fill_value=0)
-                )
-                fig = go.Figure()
-                for c in m_us.columns:
-                    fig.add_bar(x=months, y=m_us[c], name=c, marker_color=ONLINE_PHYSICAL.get(c, SLATE),
-                                hovertemplate=f"<b>%{{x}}</b><br>{c}: %{{y:,.0f}}<extra></extra>")
-                style_fig(fig, 360)
-                fig.update_layout(barmode="group", bargap=0.22, bargroupgap=0.06)
-                show_chart(fig, "us_monthly")
-        with col_b:
-            with st.container(border=True):
-                panel_header("Online / physical split")
-                donut_chart(cat_totals.index, cat_totals.values, "us_split",
-                            center_text=f"{n(combined)}<br><span style='font-size:11px;color:#64748B'>total</span>",
-                            colors=[ONLINE_PHYSICAL.get(c, SLATE) for c in cat_totals.index], height=360)
-
-        with st.container(border=True):
-            panel_header("Usage by service / resource type", "Top 15 resources, coloured by category")
-            srv = (
-                us_df.groupby(["Usage Category", "Usage_Type"])["Total_Usage"].sum().reset_index()
-                .sort_values("Total_Usage", ascending=False)
-            )
-            top = srv.head(15).sort_values("Total_Usage", ascending=True)
-            fig = go.Figure()
-            for catg in top["Usage Category"].unique():
-                sub = top[top["Usage Category"] == catg]
-                fig.add_bar(y=sub["Usage_Type"].astype(str), x=sub["Total_Usage"], orientation="h", name=catg,
-                            marker_color=ONLINE_PHYSICAL.get(catg, SLATE),
-                            text=sub["Total_Usage"], texttemplate="%{x:,.0f}", textposition="outside", cliponaxis=False,
-                            hovertemplate="<b>%{y}</b><br>%{x:,.0f}<extra></extra>")
-            style_fig(fig, max(300, 36 * len(top) + 80))
-            fig.update_xaxes(showgrid=True, gridcolor=GRID, range=[0, float(top["Total_Usage"].max()) * 1.18])
-            fig.update_yaxes(showgrid=False, categoryorder="array", categoryarray=top["Usage_Type"].astype(str).tolist())
-            show_chart(fig, "us_services")
-            with st.expander("View full table"):
-                show_df(srv, hide_index=True)
-
-# =====================================================================
-# TAB 4 — STUDENT MEMBERSHIP & FACE REGISTRATION
-# =====================================================================
-with tab_st:
-    if st_df.empty:
-        empty_state(data["students"], "Upload Total Student List.xlsx to view Membership and Face Registration adoption.", "student")
-    else:
-        total_stu = len(st_df)
-        members = int((st_df["Membership Status"] == "Member").sum())
-        face_reg = int((st_df["Face Registration Status"] == "Registered").sum())
-        kpi_row(
-            [
-                ("Total students", n(total_stu), "Enrolled in selection", NAVY),
-                ("Library members", n(members), f"{members / total_stu * 100:.1f}% of students", BLUE),
-                ("Face registered", n(face_reg), f"{face_reg / total_stu * 100:.1f}% of students", TEAL),
-                ("Not yet members", n(total_stu - members), "Outreach opportunity", CORAL),
-            ]
-        )
-        st.write("")
-
-        col_a, col_b = st.columns([2, 3])
-        school_summary = summarise_students(st_df, "School_Name")
-        with col_a:
-            with st.container(border=True):
-                panel_header("Adoption funnel", "Enrolled → member → face-registered")
                 fig = go.Figure(
-                    go.Funnel(
-                        y=["Enrolled", "Library members", "Face registered"], x=[total_stu, members, face_reg],
-                        marker=dict(color=[NAVY, BLUE, TEAL]), textinfo="value+percent initial",
-                        hovertemplate="<b>%{y}</b><br>%{x:,.0f}<extra></extra>",
+                    go.Heatmap(
+                        z=heat.values, x=heat.columns, y=heat.index,
+                        colorscale=[[0, "#EEF3FA"], [0.5, BLUE], [1, NAVY]], xgap=3, ygap=3,
+                        hovertemplate="%{y}, %{x}<br>%{z:,.0f} visits<extra></extra>",
+                        colorbar=dict(title="Visits", thickness=12),
                     )
                 )
-                style_fig(fig, 360, legend=False)
-                show_chart(fig, "st_funnel")
-        with col_b:
+                style_fig(fig, 320, legend=False)
+                fig.update_yaxes(autorange="reversed", showgrid=False)
+                show_chart(fig, "ff_heatmap")
+
+    # =====================================================================
+    # TAB 2 — CIRCULATION
+    # =====================================================================
+    with tab_tr:
+        if tr_df.empty:
+            empty_state(data["transactions"], "Upload Transaction_YYYY.xlsx to view circulation statistics.", "circulation")
+        else:
+            co, ci, re_, tot = (tr_df[c].sum() for c in ["Checkout", "Checkin", "Renewal", "TOTAL"])
+            kpi_row(
+                [
+                    ("Check-outs (issues)", n(co), "Books issued", BLUE),
+                    ("Check-ins (returns)", n(ci), "Books returned", TEAL),
+                    ("Renewals", n(re_), f"{re_ / co * 100:.1f}% of issues" if co else "", GOLD),
+                    ("Total circulation", n(tot), "All transactions", PURPLE),
+                ]
+            )
+            st.write("")
+
+            col_a, col_b = st.columns([3, 2])
+            with col_a:
+                with st.container(border=True):
+                    panel_header(f"Monthly circulation — {cycle_name}", "Check-outs, check-ins and renewals")
+                    m_tr = tr_df.groupby("MonthName")[["Checkout", "Checkin", "Renewal"]].sum().reindex(months, fill_value=0)
+                    fig = go.Figure()
+                    for c in ["Checkout", "Checkin", "Renewal"]:
+                        fig.add_bar(x=months, y=m_tr[c], name=c, marker_color=CIRC_COLORS[c],
+                                    hovertemplate=f"<b>%{{x}}</b><br>{c}: %{{y:,.0f}}<extra></extra>")
+                    style_fig(fig, 360)
+                    fig.update_layout(barmode="group", bargap=0.22, bargroupgap=0.06)
+                    show_chart(fig, "tr_monthly")
+            with col_b:
+                with st.container(border=True):
+                    panel_header("Transaction mix", "Share of each transaction type")
+                    donut_chart(["Checkout", "Checkin", "Renewal"], [co, ci, re_], "tr_mix",
+                                center_text=f"{n(tot)}<br><span style='font-size:11px;color:#64748B'>total</span>",
+                                colors=[CIRC_COLORS[k] for k in ["Checkout", "Checkin", "Renewal"]], height=360)
+
+            if "School_Name" in tr_df.columns:
+                with st.container(border=True):
+                    panel_header("Transactions by school", "Stacked by transaction type, sorted by total")
+                    s_tr = tr_df.groupby("School_Name")[["Checkout", "Checkin", "Renewal"]].sum()
+                    s_tr["Total"] = s_tr.sum(axis=1)
+                    s_plot = s_tr.sort_values("Total", ascending=True).tail(15)
+                    fig = go.Figure()
+                    for c in ["Checkout", "Checkin", "Renewal"]:
+                        fig.add_bar(y=s_plot.index.astype(str), x=s_plot[c], name=c, orientation="h", marker_color=CIRC_COLORS[c],
+                                    hovertemplate=f"<b>%{{y}}</b><br>{c}: %{{x:,.0f}}<extra></extra>")
+                    style_fig(fig, max(300, 36 * len(s_plot) + 80))
+                    fig.update_layout(barmode="stack", bargap=0.25)
+                    fig.update_xaxes(showgrid=True, gridcolor=GRID)
+                    fig.update_yaxes(showgrid=False)
+                    show_chart(fig, "tr_school")
+                    with st.expander("View full table"):
+                        show_df(s_tr.sort_values("Total", ascending=False))
+
+            if "Patron_Category" in tr_df.columns:
+                with st.container(border=True):
+                    panel_header("Transactions by patron category")
+                    p_tr = tr_df.groupby("Patron_Category")[["Checkout", "Checkin", "Renewal", "TOTAL"]].sum()
+                    show_df(p_tr.sort_values("TOTAL", ascending=False))
+
+    # =====================================================================
+    # TAB 3 — ONLINE VS PHYSICAL USAGE
+    # =====================================================================
+    with tab_us:
+        if us_df.empty:
+            empty_state(data["total_usage"], "Upload Total_Usage_YYYY.xlsx to view Online & Physical resource usage.", "usage")
+        else:
+            cat_totals = us_df.groupby("Usage Category")["Total_Usage"].sum()
+            online, physical, combined = cat_totals.get("Online Usage", 0), cat_totals.get("Physical Usage", 0), us_df["Total_Usage"].sum()
+            kpi_row(
+                [
+                    ("Online usage", n(online), f"{online / combined * 100:.1f}% of total" if combined else "", BLUE),
+                    ("Physical usage", n(physical), f"{physical / combined * 100:.1f}% of total" if combined else "", GOLD),
+                    ("Combined usage", n(combined), "All resource interactions", NAVY),
+                ]
+            )
+            st.write("")
+
+            col_a, col_b = st.columns([3, 2])
+            with col_a:
+                with st.container(border=True):
+                    panel_header(f"Monthly online vs. physical usage — {cycle_name}")
+                    m_us = (
+                        us_df.pivot_table(index="MonthName", columns="Usage Category", values="Total_Usage", aggfunc="sum", fill_value=0)
+                        .reindex(months, fill_value=0)
+                    )
+                    fig = go.Figure()
+                    for c in m_us.columns:
+                        fig.add_bar(x=months, y=m_us[c], name=c, marker_color=ONLINE_PHYSICAL.get(c, SLATE),
+                                    hovertemplate=f"<b>%{{x}}</b><br>{c}: %{{y:,.0f}}<extra></extra>")
+                    style_fig(fig, 360)
+                    fig.update_layout(barmode="group", bargap=0.22, bargroupgap=0.06)
+                    show_chart(fig, "us_monthly")
+            with col_b:
+                with st.container(border=True):
+                    panel_header("Online / physical split")
+                    donut_chart(cat_totals.index, cat_totals.values, "us_split",
+                                center_text=f"{n(combined)}<br><span style='font-size:11px;color:#64748B'>total</span>",
+                                colors=[ONLINE_PHYSICAL.get(c, SLATE) for c in cat_totals.index], height=360)
+
             with st.container(border=True):
-                panel_header("School-wise adoption rate", "Membership % and face registration %")
-                sp = school_summary.sort_values("Membership %", ascending=True)
+                panel_header("Usage by service / resource type", "Top 15 resources, coloured by category")
+                srv = (
+                    us_df.groupby(["Usage Category", "Usage_Type"])["Total_Usage"].sum().reset_index()
+                    .sort_values("Total_Usage", ascending=False)
+                )
+                top = srv.head(15).sort_values("Total_Usage", ascending=True)
                 fig = go.Figure()
-                fig.add_bar(y=sp["School_Name"].astype(str), x=sp["Membership %"], name="Membership %", orientation="h",
-                            marker_color=BLUE, text=sp["Membership %"], texttemplate="%{x:.1f}%", textposition="outside",
-                            cliponaxis=False, hovertemplate="<b>%{y}</b><br>Membership: %{x:.1f}%<extra></extra>")
-                fig.add_bar(y=sp["School_Name"].astype(str), x=sp["Face Reg %"], name="Face Reg %", orientation="h",
-                            marker_color=TEAL, text=sp["Face Reg %"], texttemplate="%{x:.1f}%", textposition="outside",
-                            cliponaxis=False, hovertemplate="<b>%{y}</b><br>Face reg: %{x:.1f}%<extra></extra>")
-                style_fig(fig, max(360, 52 * len(sp) + 80))
-                fig.update_layout(barmode="group", bargap=0.3, bargroupgap=0.05)
-                fig.update_xaxes(range=[0, 118], showgrid=True, gridcolor=GRID, ticksuffix="%")
-                fig.update_yaxes(showgrid=False)
-                show_chart(fig, "st_school_rates")
+                for catg in top["Usage Category"].unique():
+                    sub = top[top["Usage Category"] == catg]
+                    fig.add_bar(y=sub["Usage_Type"].astype(str), x=sub["Total_Usage"], orientation="h", name=catg,
+                                marker_color=ONLINE_PHYSICAL.get(catg, SLATE),
+                                text=sub["Total_Usage"], texttemplate="%{x:,.0f}", textposition="outside", cliponaxis=False,
+                                hovertemplate="<b>%{y}</b><br>%{x:,.0f}<extra></extra>")
+                style_fig(fig, max(300, 36 * len(top) + 80))
+                fig.update_xaxes(showgrid=True, gridcolor=GRID, range=[0, float(top["Total_Usage"].max()) * 1.18])
+                fig.update_yaxes(showgrid=False, categoryorder="array", categoryarray=top["Usage_Type"].astype(str).tolist())
+                show_chart(fig, "us_services")
+                with st.expander("View full table"):
+                    show_df(srv, hide_index=True)
 
-        pct_cfg = {
-            "Total_Students": st.column_config.NumberColumn("Total students", format="%d"),
-            "Members": st.column_config.NumberColumn("Members", format="%d"),
-            "Face_Registered": st.column_config.NumberColumn("Face registered", format="%d"),
-            "Membership %": st.column_config.ProgressColumn("Membership %", min_value=0, max_value=100, format="%.1f%%"),
-            "Face Reg %": st.column_config.ProgressColumn("Face Reg %", min_value=0, max_value=100, format="%.1f%%"),
-        }
-        with st.container(border=True):
-            panel_header("School-wise membership & face registration")
-            show_df(school_summary, hide_index=True, column_config={**pct_cfg, "School_Name": "School"})
+    # =====================================================================
+    # TAB 4 — STUDENT MEMBERSHIP & FACE REGISTRATION
+    # =====================================================================
+    with tab_st:
+        if st_df.empty:
+            empty_state(data["students"], "Upload Total Student List.xlsx to view Membership and Face Registration adoption.", "student")
+        else:
+            total_stu = len(st_df)
+            members = int((st_df["Membership Status"] == "Member").sum())
+            face_reg = int((st_df["Face Registration Status"] == "Registered").sum())
+            kpi_row(
+                [
+                    ("Total students", n(total_stu), "Enrolled in selection", NAVY),
+                    ("Library members", n(members), f"{members / total_stu * 100:.1f}% of students", BLUE),
+                    ("Face registered", n(face_reg), f"{face_reg / total_stu * 100:.1f}% of students", TEAL),
+                    ("Not yet members", n(total_stu - members), "Outreach opportunity", CORAL),
+                ]
+            )
+            st.write("")
 
-        if "Degree" in st_df.columns:
+            col_a, col_b = st.columns([2, 3])
+            school_summary = summarise_students(st_df, "School_Name")
+            with col_a:
+                with st.container(border=True):
+                    panel_header("Adoption funnel", "Enrolled → member → face-registered")
+                    fig = go.Figure(
+                        go.Funnel(
+                            y=["Enrolled", "Library members", "Face registered"], x=[total_stu, members, face_reg],
+                            marker=dict(color=[NAVY, BLUE, TEAL]), textinfo="value+percent initial",
+                            hovertemplate="<b>%{y}</b><br>%{x:,.0f}<extra></extra>",
+                        )
+                    )
+                    style_fig(fig, 360, legend=False)
+                    show_chart(fig, "st_funnel")
+            with col_b:
+                with st.container(border=True):
+                    panel_header("School-wise adoption rate", "Membership % and face registration %")
+                    sp = school_summary.sort_values("Membership %", ascending=True)
+                    fig = go.Figure()
+                    fig.add_bar(y=sp["School_Name"].astype(str), x=sp["Membership %"], name="Membership %", orientation="h",
+                                marker_color=BLUE, text=sp["Membership %"], texttemplate="%{x:.1f}%", textposition="outside",
+                                cliponaxis=False, hovertemplate="<b>%{y}</b><br>Membership: %{x:.1f}%<extra></extra>")
+                    fig.add_bar(y=sp["School_Name"].astype(str), x=sp["Face Reg %"], name="Face Reg %", orientation="h",
+                                marker_color=TEAL, text=sp["Face Reg %"], texttemplate="%{x:.1f}%", textposition="outside",
+                                cliponaxis=False, hovertemplate="<b>%{y}</b><br>Face reg: %{x:.1f}%<extra></extra>")
+                    style_fig(fig, max(360, 52 * len(sp) + 80))
+                    fig.update_layout(barmode="group", bargap=0.3, bargroupgap=0.05)
+                    fig.update_xaxes(range=[0, 118], showgrid=True, gridcolor=GRID, ticksuffix="%")
+                    fig.update_yaxes(showgrid=False)
+                    show_chart(fig, "st_school_rates")
+
+            pct_cfg = {
+                "Total_Students": st.column_config.NumberColumn("Total students", format="%d"),
+                "Members": st.column_config.NumberColumn("Members", format="%d"),
+                "Face_Registered": st.column_config.NumberColumn("Face registered", format="%d"),
+                "Membership %": st.column_config.ProgressColumn("Membership %", min_value=0, max_value=100, format="%.1f%%"),
+                "Face Reg %": st.column_config.ProgressColumn("Face Reg %", min_value=0, max_value=100, format="%.1f%%"),
+            }
             with st.container(border=True):
-                panel_header("Breakdown by degree level")
-                deg_summary = summarise_students(st_df, "Degree")
-                show_df(deg_summary, hide_index=True, column_config={**pct_cfg, "Degree": "Degree"})
+                panel_header("School-wise membership & face registration")
+                show_df(school_summary, hide_index=True, column_config={**pct_cfg, "School_Name": "School"})
+
+            if "Degree" in st_df.columns:
+                with st.container(border=True):
+                    panel_header("Breakdown by degree level")
+                    deg_summary = summarise_students(st_df, "Degree")
+                    show_df(deg_summary, hide_index=True, column_config={**pct_cfg, "Degree": "Degree"})
+
+
 
 # =====================================================================
-# 7. ADMIN-ONLY AGGREGATED EXPORT (NO PII)
+# 7. ADMIN CONSOLE  (separate page: /admin)
 # =====================================================================
-if st.session_state["is_admin"]:
+def admin_login_view():
+    sidebar_brand(admin=True)
+    st.sidebar.page_link(DASH_PAGE, label="← Back to public dashboard")
+    st.markdown(
+        hero_html("Restricted area", "Administrator sign-in",
+                  "Upload data, manage files and download NAAC / annual reports.", admin=True),
+        unsafe_allow_html=True,
+    )
+    _, mid, _ = st.columns([1, 1.3, 1])
+    with mid:
+        with st.container(border=True):
+            panel_header("Sign in", "Enter the administrator password to continue.")
+            with st.form("admin_login"):
+                pwd = st.text_input("Admin password", type="password")
+                ok = st.form_submit_button("Sign in", type="primary", **STRETCH)
+            if ok:
+                expected = get_admin_password()
+                if pwd and expected and hmac.compare_digest(pwd.encode(), expected.encode()):
+                    st.session_state["is_admin"] = True
+                    st.rerun()
+                else:
+                    time.sleep(1)  # slow down guessing
+                    st.error("Incorrect password.")
+            if not get_admin_password():
+                st.warning("No admin password is configured. Set `admin_password` in Secrets or the ADMIN_PASSWORD environment variable.")
+
+
+def files_table(files: list, data) -> None:
+    if not files:
+        st.info("No files found yet." + (" Add Excel files to the Drive folder, then press Refresh now." if DATA_SOURCE == "gdrive" else " Upload your first workbook on the left."))
+        return
+    inv = file_inventory(data) if data else pd.DataFrame()
+    rows = []
+    for f in files:
+        sub = inv[inv["File"].isin([f["name"], f["name"] + ".xlsx"])] if not inv.empty else pd.DataFrame()
+        contents = "; ".join(f"{r.Dataset} ({int(r.Records):,})" for r in sub.itertuples()) or "Not recognised"
+        rows.append({"File": f["name"], "Size (KB)": round(f["size"] / 1024, 1) if f["size"] else None,
+                     "Modified": fmt_ts(f["ts"]), "Detected contents": contents})
+    show_df(pd.DataFrame(rows), hide_index=True)
+
+    if DATA_SOURCE == "local":
+        with st.expander("Remove files"):
+            to_remove = st.multiselect("Select files to remove", [f["name"] for f in files])
+            confirm = st.checkbox("I understand this permanently deletes the selected files")
+            if st.button("Remove selected", disabled=not (to_remove and confirm)):
+                valid = {p.name: p for p in stored_files()}
+                for name in to_remove:
+                    if name in valid:
+                        valid[name].unlink()
+                st.session_state["flash"] = f"Removed {len(to_remove)} file(s)."
+                st.rerun()
+
+
+def admin_page():
+    if not st.session_state.get("is_admin"):
+        admin_login_view()
+        return
+
+    sidebar_brand(admin=True)
+    st.sidebar.page_link(DASH_PAGE, label="View public dashboard →")
+    if st.sidebar.button("Log out", **STRETCH):
+        st.session_state["is_admin"] = False
+        st.rerun()
+
+    data = get_data()
+    try:
+        files = file_infos()
+    except Exception:
+        files = []
+
+    st.markdown(
+        hero_html("Administrator", "Library Data Console",
+                  ("Data is read from your Google Drive folder — check health and export aggregated reports. Changes appear on the public dashboard after the next refresh."
+                   if DATA_SOURCE == "gdrive" else
+                   "Upload annual workbooks, check data health and export aggregated reports. Changes go live on the public dashboard instantly."),
+                  admin=True),
+        unsafe_allow_html=True,
+    )
+
+    total_records = sum(len(data[k]) for k in DATASETS) if data else 0
+    periods = set()
+    if data:
+        for k in ("footfall", "transactions", "total_usage"):
+            if not data[k].empty:
+                periods |= set(add_cycle_columns(data[k])["Academic_Year"].unique())
+    kpi_row(
+        [
+            ("Files in library", n(len(files)), "In the Google Drive folder" if DATA_SOURCE == "gdrive" else "In the library data store", NAVY),
+            ("Total records", n(total_records), "Across all datasets", BLUE),
+            ("Academic years covered", n(len(periods)), ", ".join(sorted(periods)[-3:]) if periods else "No data yet", TEAL),
+            ("Last updated", last_updated_text().split(",")[0], last_updated_text().split(", ")[-1] + " IST" if files else "", GOLD),
+        ]
+    )
     st.write("")
-    with st.container(border=True):
-        panel_header(
-            "Admin tools & privacy check",
-            "Patron names, card numbers, mobile numbers, emails, caste and suspension notes are excluded from all views and exports.",
-        )
 
-        def keys(df, extra):
-            return [cycle_col] + [c for c in extra if c in df.columns]
+    t_up, t_health, t_exp = st.tabs(["Data source & files" if DATA_SOURCE == "gdrive" else "Upload & manage files", "Data health", "Reports & export"])
 
-        out_buf = BytesIO()
-        with pd.ExcelWriter(out_buf, engine="openpyxl") as writer:
-            if not ff_df.empty:
-                ff_df.groupby(keys(ff_df, ["School_Name", "Patron_Category"]), dropna=False)["Footfall"].sum().reset_index().to_excel(
-                    writer, index=False, sheet_name="Footfall_Summary")
-            if not tr_df.empty:
-                tr_df.groupby(keys(tr_df, ["School_Name", "Patron_Category"]), dropna=False)[["Checkout", "Checkin", "Renewal", "TOTAL"]].sum().reset_index().to_excel(
-                    writer, index=False, sheet_name="Transactions_Summary")
-            if not us_df.empty:
-                us_df.groupby([cycle_col, "Usage Category", "Usage_Type"], dropna=False)["Total_Usage"].sum().reset_index().to_excel(
-                    writer, index=False, sheet_name="Usage_Summary")
-            if not st_df.empty:
-                summarise_students(st_df, "School_Name").to_excel(writer, index=False, sheet_name="Student_Summary")
+    # ---------------- Data source & files ----------------
+    with t_up:
+        if st.session_state.get("flash"):
+            st.success(st.session_state.pop("flash"))
+        if st.session_state.get("drive_error"):
+            st.error("Could not read from Google Drive — " + st.session_state["drive_error"])
+        c1, c2 = st.columns([2, 3])
+        with c1:
+            with st.container(border=True):
+                if DATA_SOURCE == "gdrive":
+                    ok = not st.session_state.get("drive_error")
+                    panel_header("Google Drive connection", "The dashboard reads Excel files from one Drive folder")
+                    st.markdown(
+                        f"- **Status:** {'Connected' if ok else 'Problem — see error above'}\n"
+                        f"- **Folder ID:** `{GDRIVE_FOLDER_ID}`\n"
+                        f"- **Service account:** `{drive_service_email()}`\n"
+                        f"- **Auto-refresh:** every {DRIVE_TTL // 60} min"
+                    )
+                    st.link_button("Open Drive folder", f"https://drive.google.com/drive/folders/{GDRIVE_FOLDER_ID}", **STRETCH)
+                    if st.button("Refresh now", type="primary", **STRETCH):
+                        st.cache_data.clear()
+                        st.session_state["flash"] = "Data refreshed from Google Drive."
+                        st.rerun()
+                    st.caption("To update the dashboard, add or replace Excel files (.xlsx / .xls / Google Sheets) in the Drive folder. "
+                               "Changes appear within the refresh interval, or immediately after “Refresh now”.")
+                else:
+                    panel_header("Upload workbooks", "Footfall, Transactions, Total Usage and Student List — any number of years. Files are auto-detected.")
+                    with st.form("upload_form", clear_on_submit=True):
+                        ups = st.file_uploader("Excel files (.xlsx / .xls)", type=["xlsx", "xls"], accept_multiple_files=True)
+                        submit = st.form_submit_button("Save to library", type="primary", **STRETCH)
+                    st.caption("Uploading a file with the same name replaces the existing one.")
+                    if submit:
+                        if not ups:
+                            st.warning("Choose at least one file first.")
+                        else:
+                            saved, rejected = save_uploads(ups)
+                            msg = f"Saved {len(saved)} file(s): " + ", ".join(saved) if saved else ""
+                            if rejected:
+                                msg += ("  \n" if msg else "") + "Skipped: " + ", ".join(rejected)
+                            st.session_state["flash"] = msg or "Nothing was saved."
+                            st.rerun()
+                    st.info("Tip: connect Google Drive (see `secrets.toml.example`) so your data is stored permanently in your own Drive.")
+        with c2:
+            with st.container(border=True):
+                panel_header("Files in library", "What the public dashboard is currently built from")
+                files_table(files, data)
+        if DATA_SOURCE == "local":
+            st.caption(
+                f"Storage location: `{DATA_DIR}`. On hosts with temporary disks (e.g. Streamlit Community Cloud) files are cleared "
+                "when the app restarts — connect Google Drive to avoid losing data."
+            )
 
-        st.download_button(
-            "Download aggregated NAAC / annual summary workbook (.xlsx)",
-            data=out_buf.getvalue(),
-            file_name="Alliance_Library_Usage_Summary.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            type="primary",
-        )
+    # ---------------- Data health ----------------
+    with t_health:
+        if not data:
+            st.info("Upload files to see data health checks.")
+        else:
+            if data["unrecognized"]:
+                st.warning("Skipped unrecognized sheets: " + ", ".join(data["unrecognized"]))
+            with st.container(border=True):
+                panel_header("Dataset summary", "Records, date coverage and rows with unreadable dates")
+                show_df(data_health(data), hide_index=True)
+
+            with st.container(border=True):
+                panel_header("Records per month", "Look for gaps or sudden drops that suggest missing uploads")
+                fig = go.Figure()
+                for key, colr in [("footfall", BLUE), ("transactions", TEAL), ("total_usage", GOLD)]:
+                    df = data[key]
+                    if df.empty:
+                        continue
+                    s = df.dropna(subset=["Date"]).groupby(df["Date"].dt.to_period("M").astype(str)).size()
+                    fig.add_trace(go.Scatter(x=s.index, y=s.values, name=DATASETS[key], mode="lines+markers",
+                                             line=dict(color=colr, width=2.5),
+                                             hovertemplate="%{x}<br>%{y:,} records<extra></extra>"))
+                style_fig(fig, 340)
+                show_chart(fig, "admin_coverage")
+
+            optional = {"footfall": ["Library_Location", "Patron_Category", "Card_Number"],
+                        "transactions": ["School_Name", "Patron_Category"]}
+            notes = []
+            for key, cols in optional.items():
+                if not data[key].empty:
+                    missing = [c for c in cols if c not in data[key].columns]
+                    if missing:
+                        notes.append(f"**{DATASETS[key]}**: missing optional column(s) {', '.join(missing)} — related charts are hidden.")
+            if notes:
+                with st.container(border=True):
+                    panel_header("Optional columns")
+                    for t in notes:
+                        st.markdown("- " + t)
+
+    # ---------------- Reports & export ----------------
+    with t_exp:
+        if not data:
+            st.info("Upload files to generate reports.")
+        else:
+            with st.container(border=True):
+                panel_header("Aggregated NAAC / annual summary", "School- and category-level totals only. Patron names, card numbers, contact details, caste and suspension notes are never included.")
+                e1, e2 = st.columns(2)
+                cyc = e1.selectbox("Reporting cycle", ["Academic Year (Jul–Jun)", "Financial Year (Apr–Mar)", "Calendar Year (Jan–Dec)"])
+                ccol = "Academic_Year" if cyc.startswith("Academic") else ("Financial_Year" if cyc.startswith("Financial") else "Calendar_Year")
+                avail = sorted(set().union(*[
+                    set(add_cycle_columns(data[k])[ccol].unique()) for k in ("footfall", "transactions", "total_usage") if not data[k].empty
+                ]))
+                sel = e2.multiselect("Periods", avail, default=avail)
+                st.download_button(
+                    "Download summary workbook (.xlsx)",
+                    data=build_summary_workbook(data, ccol, sel),
+                    file_name="Alliance_Library_Usage_Summary.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="primary",
+                )
+
+
+# =====================================================================
+# 8. NAVIGATION  (public dashboard at "/", admin console at "/admin")
+# =====================================================================
+DASH_PAGE = st.Page(dashboard_page, title="Dashboard", default=True)
+ADMIN_PAGE = st.Page(admin_page, title="Admin Console", url_path="admin")
+try:
+    pg = st.navigation([DASH_PAGE, ADMIN_PAGE], position="hidden")
+except TypeError:  # older Streamlit: nav cannot be hidden
+    pg = st.navigation([DASH_PAGE, ADMIN_PAGE])
+pg.run()
