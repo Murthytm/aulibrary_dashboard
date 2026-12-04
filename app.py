@@ -1,7 +1,8 @@
 """
 Alliance University Central Library — Usage Statistics Dashboard
-Brand design aligned with alliance.edu.in, transparent header logo,
-3-zone sticky top navigation bar (Logo + Central Library | Library Data Portal | Usage Dashboard & Admin),
+Brand design aligned with alliance.edu.in, Google Jost font family,
+transparent header logo, 3-zone sticky top navigation bar
+(Logo + Central Library | Library Data Portal | Usage Dashboard & Admin),
 flush left filter panel, sticky Applied filters bar, chart-only public dashboard,
 native Light/Dark theme support, and recursive Google Drive sync.
 
@@ -78,10 +79,10 @@ FOOTER_COPYRIGHT = "Alliance University Central Library. All rights reserved."
 st.markdown(
     f"""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&display=swap');
 
-html, body, [class*="css"], .stMarkdown, button, input {{
-    font-family: 'Inter', 'Segoe UI', sans-serif;
+html, body, [class*="css"], .stMarkdown, button, input, select, textarea, label {{
+    font-family: 'Jost', sans-serif !important;
 }}
 .block-container, [data-testid="stMainBlockContainer"] {{
     padding: 0.65rem clamp(.75rem, 2.2vw, 2.4rem) 3rem !important;
@@ -358,10 +359,10 @@ def style_fig(fig: go.Figure, height: int = 360, legend: bool = True) -> go.Figu
         margin=dict(l=8, r=8, t=28 if legend else 8, b=8),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="Inter, Segoe UI, sans-serif", size=12.5),
+        font=dict(family="Jost, sans-serif", size=12.5),
         showlegend=legend,
         legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0, title=None),
-        hoverlabel=dict(font_size=12.5),
+        hoverlabel=dict(font=dict(family="Jost, sans-serif", size=12.5)),
         bargap=0.28,
     )
     fig.update_xaxes(showgrid=False, linecolor=GRID_RGBA, ticks="outside", tickcolor=GRID_RGBA)
