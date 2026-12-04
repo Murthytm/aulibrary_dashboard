@@ -317,6 +317,29 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
         border-right: 0; border-bottom: 3px solid {AU_GOLD};
     }}
 }}
+
+
+
+[data-testid="stAppViewContainer"],
+[data-testid="stMain"],
+[data-testid="stMainBlockContainer"],
+.block-container {
+    overflow: visible !important;
+    min-height: auto !important;
+    height: auto !important;
+    padding-bottom: 2rem !important;
+}
+
+.site-footer {
+    position: relative !important;
+    z-index: 101;
+    margin: 28px calc(-1 * var(--page-pad, 2rem)) 0 calc(-1 * (295px + var(--page-pad, 2rem)));
+    padding: 28px 24px 28px;
+    background: #0F2744;
+    color: #ffffff;
+    border-top: 3px solid #D49B27;
+    overflow: visible !important;
+}
 </style>
 """,
     unsafe_allow_html=True,
