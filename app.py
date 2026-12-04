@@ -148,20 +148,24 @@ section[data-testid="stSidebar"] {{
     max-width: 295px !important;
     height: calc(100vh - {HEADER_H}px) !important;
     border-right: 1px solid rgba(128, 128, 128, 0.25);
-    z-index: 99990 !important;
+    z-index: 100 !important;
 }}
-section[data-testid="stSidebar"] > div,
-section[data-testid="stSidebar"] > div > div {{
-    width: 100% !important;
-    margin-top: 0 !important;
-    padding-top: 0 !important;
+section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
+[data-testid="stSidebarContent"] {{
+    height: 100% !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
 }}
+/* drop-down menus must open above the fixed header and panel */
+[data-baseweb="popover"] {{ z-index: 1000001 !important; }}
+section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: pointer; font-weight: 600; }}
 [data-testid="stSidebarUserContent"] {{
     padding: 0.45rem 1rem 1.5rem !important;
     margin-top: 0 !important;
 }}
 [data-testid="stMain"] {{
     margin-left: 295px !important;
+    width: calc(100% - 295px) !important;
 }}
 .side-title {{ font-weight: 700; font-size: 1.02rem; padding-bottom: 8px; border-bottom: 2px solid {AU_GOLD}; }}
 
@@ -210,17 +214,17 @@ section[data-testid="stSidebar"] > div > div {{
 }}
 
 /* ---------- Sticky active-filter strip directly under header ---------- */
+[data-testid="stElementContainer"]:has(.sticky-filters), .element-container:has(.sticky-filters) {{
+    position: sticky; top: 0; z-index: 90;
+}}
 .sticky-filters {{
-    position: sticky;
-    top: {HEADER_H}px;
-    z-index: 9990;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     padding: 10px 14px;
     margin-bottom: 14px;
-    background-color: var(--background-color);
+    background-color: var(--background-color, Canvas);
     border: 1px solid rgba(128, 128, 128, 0.28);
     border-left: 4px solid {AU_MAROON};
     border-radius: 10px;
@@ -276,7 +280,7 @@ section[data-testid="stSidebar"] > div > div {{
     .site-logo img {{ max-width: 170px; max-height: 44px; }}
     .site-nav a {{ padding: 7px 9px; font-size: .78rem; }}
     [data-testid="stAppViewContainer"] {{ flex-direction: column !important; }}
-    [data-testid="stMain"] {{ margin-left: 0 !important; }}
+    [data-testid="stMain"] {{ margin-left: 0 !important; width: 100% !important; }}
     section[data-testid="stSidebar"] {{
         position: relative !important; top: 0 !important; width: 100% !important; min-width: 100% !important;
         max-width: 100% !important; height: auto !important; flex: none !important;
@@ -489,7 +493,7 @@ def site_header(active: str) -> None:
     )
 
 
-def render_sidebar_applied_filters(active_items: list[tuple[str, list[str]]]) -> None:
+def render_sidebar_applied_filters(slot, active_items: list[tuple[str, list[str]]]) -> None:
     """Renders Applied filters at the very top of the sidebar above the filter panel."""
     chips = []
     for label, vals in active_items:
@@ -497,14 +501,14 @@ def render_sidebar_applied_filters(active_items: list[tuple[str, list[str]]]) ->
             joined = html.escape(", ".join(str(v) for v in vals))
             chips.append(f'<span class="applied-chip"><b>{html.escape(label)}:</b> {joined}</span>')
     if chips:
-        st.sidebar.markdown(
+        slot.markdown(
             f'<div class="applied-box"><div class="applied-title">Applied filters</div>'
             f'<div class="applied-chips">{"".join(chips)}</div></div>',
             unsafe_allow_html=True,
         )
 
 
-def render_sticky_filter_bar(active_items: list[tuple[str, list[str]]]) -> None:
+def render_sticky_filter_bar(slot, active_items: list[tuple[str, list[str]]]) -> None:
     """Sticky bar at top showing ONLY when one or more filters are actively selected."""
     chips = []
     for label, vals in active_items:
@@ -512,7 +516,7 @@ def render_sticky_filter_bar(active_items: list[tuple[str, list[str]]]) -> None:
             joined = html.escape(", ".join(str(v) for v in vals))
             chips.append(f'<span class="sf-chip"><b>{html.escape(label)}:</b> {joined}</span>')
     if chips:
-        st.markdown(
+        slot.markdown(
             f'<div class="sticky-filters"><span class="sf-label">Active filters</span>{"".join(chips)}</div>',
             unsafe_allow_html=True,
         )
@@ -673,9 +677,32 @@ def filter_values(df: pd.DataFrame, column: str, selected: list) -> pd.DataFrame
 
 
 def reset_filters() -> None:
+    """Untick every filter box. The year type is left as chosen."""
     for k in list(st.session_state.keys()):
-        if str(k).startswith("f_"):
-            st.session_state[k] = []
+        if str(k).startswith("f_chk|"):
+            st.session_state[k] = False
+
+
+def set_group(group: str, options: list, value: bool) -> None:
+    for o in options:
+        st.session_state[f"f_chk|{group}|{o}"] = value
+
+
+def check_filter(label: str, options: list, group: str, note: str = "") -> list:
+    """Sidebar section: click the arrow to open, click again to close. Nothing ticked means all."""
+    with st.sidebar.expander(label, expanded=False):
+        if not options:
+            st.caption("No options available.")
+            return []
+        left, right = st.columns(2)
+        left.button("Select all", key=f"all|{group}", on_click=set_group, args=(group, options, True), **STRETCH)
+        right.button("Clear", key=f"clear|{group}", on_click=set_group, args=(group, options, False), **STRETCH)
+        box = st.container(height=260) if len(options) > 8 else st.container()
+        with box:
+            picked = [o for o in options if st.checkbox(str(o), key=f"f_chk|{group}|{o}")]
+        if note:
+            st.caption(note)
+    return picked
 
 
 def summarise_students(df: pd.DataFrame, by: str) -> pd.DataFrame:
@@ -1030,66 +1057,38 @@ def dashboard_page():
     us_df = add_cycle_columns(data["total_usage"]) if not data["total_usage"].empty else pd.DataFrame()
     st_df = data["students"].copy()
 
-    # Render "Applied filters" at the very top of the sidebar above the Filters panel
-    cycle = st.session_state.get("f_year_type", list(CYCLES)[0])
-    if cycle not in CYCLES:
-        cycle = list(CYCLES)[0]
-    cycle_col = CYCLES[cycle][0]
-    cycle_name = cycle.split(" (")[0]
-
-    available_years = sorted(set().union(*[set(d[cycle_col]) for d in (ff_df, tr_df, us_df) if not d.empty]))
-    quarters = quarter_map(cycle)
-    cur_years = [y for y in st.session_state.get(f"f_year_{cycle_col}", []) if y in available_years]
-    cur_quarters = [q for q in st.session_state.get(f"f_quarter_{cycle_col}", []) if q in quarters]
-    allowed_months = [m for q, ms in quarters.items() if not cur_quarters or q in cur_quarters for m in ms]
-    cur_months = [m for m in st.session_state.get(f"f_month_{cycle_col}", []) if m in allowed_months]
-
-    picks_preview = {}
-    for column, _, key in [("School_Name", "School / Institute", "f_school"),
-                           ("Patron_Category", "Patron type", "f_patron"),
-                           ("Gender", "Gender", "f_gender")]:
-        options = sorted(set().union(*[set(data[k][column].dropna().astype(str)) for k in DATASETS if column in data[k].columns]))
-        if options:
-            picks_preview[column] = [v for v in st.session_state.get(key, []) if v in options]
-
-    active_filters_list = [
-        (cycle_name, cur_years),
-        ("Quarter", cur_quarters),
-        ("Month", cur_months),
-        ("School", picks_preview.get("School_Name", [])),
-        ("Patron", picks_preview.get("Patron_Category", [])),
-        ("Gender", picks_preview.get("Gender", [])),
-    ]
-    render_sidebar_applied_filters(active_filters_list)
-
+    # Reserved slots keep the filter sections in a fixed position, so they do not reset or jump
+    applied_slot = st.sidebar.empty()
     sidebar_title("Filters")
-    cycle = st.sidebar.selectbox("Year type", list(CYCLES), key="f_year_type")
+    st.sidebar.caption("Nothing ticked means all.")
+
+    with st.sidebar.expander("Year type", expanded=False):
+        cycle = st.radio("Year type", list(CYCLES), key="year_type", label_visibility="collapsed")
     cycle_col = CYCLES[cycle][0]
     cycle_name = cycle.split(" (")[0]
 
     available_years = sorted(set().union(*[set(d[cycle_col]) for d in (ff_df, tr_df, us_df) if not d.empty]))
-    selected_years = st.sidebar.multiselect(cycle_name, available_years, placeholder="All years", key=f"f_year_{cycle_col}")
+    selected_years = check_filter("Year", available_years, f"year_{cycle_col}")
 
     quarters = quarter_map(cycle)
-    selected_quarters = st.sidebar.multiselect("Quarter", list(quarters), placeholder="All quarters", key=f"f_quarter_{cycle_col}")
+    selected_quarters = check_filter("Quarter", list(quarters), f"quarter_{cycle_col}")
     month_options = [m for q, ms in quarters.items() if not selected_quarters or q in selected_quarters for m in ms]
-    month_key = f"f_month_{cycle_col}"
-    if month_key in st.session_state:
-        st.session_state[month_key] = [m for m in st.session_state[month_key] if m in month_options]
-    selected_months = st.sidebar.multiselect("Month", month_options, placeholder="All months", key=month_key)
+    selected_months = check_filter("Month", month_options, f"month_{cycle_col}")
     months = [m for m in month_options if not selected_months or m in selected_months]
 
     ff_df, tr_df, us_df = (filter_time(d, cycle_col, selected_years, months) for d in (ff_df, tr_df, us_df))
 
     frames = {"footfall": ff_df, "transactions": tr_df, "total_usage": us_df, "students": st_df}
     picks = {}
-    for column, label, key in [("School_Name", "School / Institute", "f_school"),
-                               ("Patron_Category", "Patron type", "f_patron"),
-                               ("Gender", "Gender", "f_gender")]:
+    for column, label, group in [("School_Name", "School / Institute", "school"),
+                                 ("Patron_Category", "Patron type", "patron"),
+                                 ("Gender", "Gender", "gender")]:
         options = sorted(set().union(*[set(data[k][column].dropna().astype(str)) for k in DATASETS if column in data[k].columns]))
         if not options:
             continue
-        picks[column] = st.sidebar.multiselect(label, options, placeholder="All", key=key)
+        missing = [DATASETS[k] for k in DATASETS if not data[k].empty and column not in data[k].columns]
+        note = f"Does not apply to: {', '.join(missing)}" if missing else ""
+        picks[column] = check_filter(label, options, group, note)
         if picks[column]:
             frames = {k: filter_values(d, column, picks[column]) for k, d in frames.items()}
     ff_df, tr_df, us_df, st_df = (frames[k] for k in DATASETS)
@@ -1099,8 +1098,7 @@ def dashboard_page():
     st.sidebar.caption(f"Last updated: {last_updated_text()}")
     st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
 
-    # Sticky active filter bar at top: ONLY shown when filters are selected
-    active_filters_now = [
+    active_filters = [
         (cycle_name, selected_years),
         ("Quarter", selected_quarters),
         ("Month", selected_months),
@@ -1108,7 +1106,8 @@ def dashboard_page():
         ("Patron", picks.get("Patron_Category", [])),
         ("Gender", picks.get("Gender", [])),
     ]
-    render_sticky_filter_bar(active_filters_now)
+    render_sidebar_applied_filters(applied_slot, active_filters)
+    render_sticky_filter_bar(st.empty(), active_filters)
 
     kpi_row(
         [
