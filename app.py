@@ -1,8 +1,8 @@
 """
 Alliance University Central Library — Usage Statistics Dashboard
 Brand design aligned with alliance.edu.in, transparent header logo,
-sticky top navigation bar, sticky active-filter bar below header,
-chart-only public dashboard, native Streamlit Light/Dark theme support,
+sticky top navigation bar, applied-filters summary above the filter panel,
+chart-only public dashboard, native Light/Dark theme support,
 and recursive Google Drive sync.
 
 Requires: streamlit>=1.36, plotly>=5.20, pandas, openpyxl, Pillow
@@ -142,6 +142,44 @@ section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
     display:inline-block; background: rgba(212,155,39,.18); color: {AU_GOLD};
     border: 1px solid {AU_GOLD}; border-radius:999px;
     padding:2px 10px; font-size:.68rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; margin-top:6px;
+}}
+
+/* ---------- Applied filters box above filter controls in sidebar ---------- */
+.applied-box {{
+    margin: 10px 0 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(128, 128, 128, 0.08);
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    border-left: 4px solid {AU_MAROON};
+}}
+.applied-title {{
+    font-size: .72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .07em;
+    opacity: 0.78;
+    margin-bottom: 6px;
+}}
+.applied-chips {{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}}
+.applied-chip {{
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: .76rem;
+    font-weight: 500;
+    background-color: var(--background-color);
+    border: 1px solid rgba(128, 128, 128, 0.28);
+}}
+.applied-chip b {{
+    color: {AU_MAROON};
+    font-weight: 700;
 }}
 
 /* ---------- Sticky active-filter strip directly under header ---------- */
@@ -421,6 +459,21 @@ def site_header(active: str) -> None:
         f'<a href="{website}" target="_blank" rel="noopener">University website</a></div></div>',
         unsafe_allow_html=True,
     )
+
+
+def render_sidebar_applied_filters(active_items: list[tuple[str, list[str]]]) -> None:
+    """Renders an Applied filters summary box above the filter controls in the sidebar."""
+    chips = []
+    for label, vals in active_items:
+        if vals:
+            joined = html.escape(", ".join(str(v) for v in vals))
+            chips.append(f'<span class="applied-chip"><b>{html.escape(label)}:</b> {joined}</span>')
+    if chips:
+        st.sidebar.markdown(
+            f'<div class="applied-box"><div class="applied-title">Applied filters</div>'
+            f'<div class="applied-chips">{"".join(chips)}</div></div>',
+            unsafe_allow_html=True,
+        )
 
 
 def render_sticky_filter_bar(active_items: list[tuple[str, list[str]]]) -> None:
@@ -955,9 +1008,34 @@ def dashboard_page():
     cycle_name = cycle.split(" (")[0]
 
     available_years = sorted(set().union(*[set(d[cycle_col]) for d in (ff_df, tr_df, us_df) if not d.empty]))
-    selected_years = st.sidebar.multiselect(cycle_name, available_years, placeholder="All years", key=f"f_year_{cycle_col}")
-
     quarters = quarter_map(cycle)
+    month_options_all = [m for ms in quarters.values() for m in ms]
+
+    # Collect currently selected filter values from session_state so "Applied filters" appears above the panel
+    cur_years = [y for y in st.session_state.get(f"f_year_{cycle_col}", []) if y in available_years]
+    cur_quarters = [q for q in st.session_state.get(f"f_quarter_{cycle_col}", []) if q in quarters]
+    allowed_months = [m for q, ms in quarters.items() if not cur_quarters or q in cur_quarters for m in ms]
+    cur_months = [m for m in st.session_state.get(f"f_month_{cycle_col}", []) if m in allowed_months]
+
+    picks_preview = {}
+    for column, _, key in [("School_Name", "School / Institute", "f_school"),
+                           ("Patron_Category", "Patron type", "f_patron"),
+                           ("Gender", "Gender", "f_gender")]:
+        options = sorted(set().union(*[set(data[k][column].dropna().astype(str)) for k in DATASETS if column in data[k].columns]))
+        if options:
+            picks_preview[column] = [v for v in st.session_state.get(key, []) if v in options]
+
+    active_filters = [
+        (cycle_name, cur_years),
+        ("Quarter", cur_quarters),
+        ("Month", cur_months),
+        ("School", picks_preview.get("School_Name", [])),
+        ("Patron", picks_preview.get("Patron_Category", [])),
+        ("Gender", picks_preview.get("Gender", [])),
+    ]
+    render_sidebar_applied_filters(active_filters)
+
+    selected_years = st.sidebar.multiselect(cycle_name, available_years, placeholder="All years", key=f"f_year_{cycle_col}")
     selected_quarters = st.sidebar.multiselect("Quarter", list(quarters), placeholder="All quarters", key=f"f_quarter_{cycle_col}")
     month_options = [m for q, ms in quarters.items() if not selected_quarters or q in selected_quarters for m in ms]
     month_key = f"f_month_{cycle_col}"
@@ -987,7 +1065,7 @@ def dashboard_page():
     st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
 
     # Sticky active filter bar at top: ONLY shown when filters are selected
-    active_filters = [
+    active_filters_now = [
         (cycle_name, selected_years),
         ("Quarter", selected_quarters),
         ("Month", selected_months),
@@ -995,7 +1073,7 @@ def dashboard_page():
         ("Patron", picks.get("Patron_Category", [])),
         ("Gender", picks.get("Gender", [])),
     ]
-    render_sticky_filter_bar(active_filters)
+    render_sticky_filter_bar(active_filters_now)
 
     kpi_row(
         [
