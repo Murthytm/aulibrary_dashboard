@@ -59,7 +59,7 @@ ONLINE_PHYSICAL = {"Online Usage": STD_BLUE, "Physical Usage": STD_ORANGE}
 CIRC_COLORS = {"Checkout": STD_BLUE, "Checkin": STD_GREEN, "Renewal": STD_ORANGE}
 
 HEADER_H = 74
-FOOTER_SPACE = 340  # extra scroll room in the filter panel, so no filter stays hidden behind the footer
+FOOTER_SPACE = 360  # extra scroll room in the filter panel, so no filter stays hidden behind the footer
 SIDEBAR_W = 295
 PAGE_PAD = "clamp(.75rem, 2.2vw, 2.4rem)"
 
@@ -83,11 +83,13 @@ st.markdown(
 
 html, body, [class*="css"], .stMarkdown, button, input, select, textarea, label {{
     font-family: 'Jost', sans-serif !important;
+    overflow: visible !important;
 }}
 .block-container, [data-testid="stMainBlockContainer"] {{
-    padding: 0.65rem clamp(.75rem, 2.2vw, 2.4rem) 3rem !important;
+    padding: 0.65rem {PAGE_PAD} 2.5rem !important;
     max-width: 100% !important;
     width: 100%;
+    overflow: visible !important;
 }}
 
 /* ---------- Hide Streamlit chrome ---------- */
@@ -151,6 +153,7 @@ html, body, [class*="css"], .stMarkdown, button, input, select, textarea, label 
 [data-testid="stAppViewContainer"] {{
     padding-top: {HEADER_H}px !important;
     margin-top: 0 !important;
+    overflow: visible !important;
 }}
 
 /* ---------- Fixed left filter panel flush against header (zero gap) ---------- */
@@ -172,9 +175,9 @@ section[data-testid="stSidebar"] {{
     left: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
-    width: 295px !important;
-    min-width: 295px !important;
-    max-width: 295px !important;
+    width: {SIDEBAR_W}px !important;
+    min-width: {SIDEBAR_W}px !important;
+    max-width: {SIDEBAR_W}px !important;
     height: calc(100vh - {HEADER_H}px) !important;
     border-right: 1px solid rgba(128, 128, 128, 0.25);
     z-index: 100 !important;
@@ -190,10 +193,6 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 [data-testid="stSidebarUserContent"] {{
     padding: 0.45rem 1rem 1.5rem !important;
     margin-top: 0 !important;
-}}
-[data-testid="stMain"] {{
-    margin-left: 295px !important;
-    width: calc(100% - 295px) !important;
 }}
 .side-title {{ font-weight: 700; font-size: 1.02rem; padding-bottom: 8px; border-bottom: 2px solid {AU_GOLD}; }}
 
@@ -264,28 +263,46 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 .stTabs [data-baseweb="tab"] {{ height: 44px; padding: 0 16px; font-weight: 600; border-radius: 10px 10px 0 0; }}
 .stTabs [aria-selected="true"] {{ color: {AU_MAROON} !important; border-bottom-color: {AU_MAROON} !important; }}
 
-/* ---------- Website footer: appears where the page ends, full width ---------- */
-[data-testid="stMain"] {{ margin-left: 0 !important; width: 100% !important; }}
+/* ---------- Website footer: fully visible with zero bottom clipping ---------- */
+[data-testid="stMain"] {{
+    margin-left: 0 !important;
+    width: 100% !important;
+    overflow: visible !important;
+    height: auto !important;
+    padding-bottom: 2.5rem !important;
+}}
 .block-container, [data-testid="stMainBlockContainer"] {{
     padding-left: calc({SIDEBAR_W}px + {PAGE_PAD}) !important;
-    padding-bottom: 0 !important;
-    min-height: calc(100vh - {HEADER_H}px);
-    display: flex; flex-direction: column;
+    padding-bottom: 2.5rem !important;
+    min-height: auto !important;
+    height: auto !important;
+    display: flex;
+    flex-direction: column;
+    overflow: visible !important;
 }}
-[data-testid="stMainBlockContainer"] > div {{ flex: 1 0 auto; }}
-[data-testid="stElementContainer"]:has(.site-footer), .element-container:has(.site-footer) {{ margin-top: auto; }}
+[data-testid="stMainBlockContainer"] > div {{ flex: 1 0 auto; overflow: visible !important; }}
+[data-testid="stElementContainer"]:has(.site-footer), .element-container:has(.site-footer) {{
+    margin-top: auto;
+    overflow: visible !important;
+    height: auto !important;
+}}
 .site-footer {{
-    position: relative; z-index: 101;
+    position: relative !important;
+    z-index: 101;
     margin: 28px calc(-1 * {PAGE_PAD}) 0 calc(-1 * ({SIDEBAR_W}px + {PAGE_PAD}));
-    padding: 28px 24px 16px;
-    background: {AU_NAVY}; color: #ffffff; border-top: 3px solid {AU_GOLD};
+    padding: 28px 24px 28px;
+    background: {AU_NAVY};
+    color: #ffffff;
+    border-top: 3px solid {AU_GOLD};
+    overflow: visible !important;
+    height: auto !important;
 }}
 .footer-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 22px; }}
 .footer-head {{ color: {AU_GOLD}; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 9px; }}
 .footer-text {{ font-size: .84rem; line-height: 1.7; opacity: .88; }}
 .site-footer a, .site-footer a:visited {{ display: block; color: #ffffff !important; text-decoration: none !important; font-size: .84rem; line-height: 1.9; opacity: .88; }}
 .site-footer a:hover {{ color: {AU_GOLD} !important; opacity: 1; }}
-.footer-bottom {{ margin-top: 20px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .2); font-size: .78rem; opacity: .75; text-align: center; }}
+.footer-bottom {{ margin-top: 20px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .2); font-size: .78rem; opacity: .82; text-align: center; }}
 [data-testid="stSidebarUserContent"] {{ padding-bottom: {FOOTER_SPACE}px !important; }}
 
 /* ---------- View switcher & instant feel ---------- */
@@ -307,8 +324,8 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
     .site-logo img {{ max-width: 170px; max-height: 44px; }}
     .site-nav a {{ padding: 7px 9px; font-size: .78rem; }}
     [data-testid="stAppViewContainer"] {{ flex-direction: column !important; }}
-    [data-testid="stMain"] {{ margin-left: 0 !important; width: 100% !important; }}
-    .block-container, [data-testid="stMainBlockContainer"] {{ padding-left: {PAGE_PAD} !important; min-height: 0; }}
+    [data-testid="stMain"] {{ margin-left: 0 !important; width: 100% !important; padding-bottom: 2.5rem !important; }}
+    .block-container, [data-testid="stMainBlockContainer"] {{ padding-left: {PAGE_PAD} !important; padding-bottom: 2.5rem !important; min-height: 0; }}
     .site-footer {{ margin-left: calc(-1 * {PAGE_PAD}); }}
     [data-testid="stSidebarUserContent"] {{ padding-bottom: 1.5rem !important; }}
     section[data-testid="stSidebar"] {{
@@ -317,29 +334,6 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
         border-right: 0; border-bottom: 3px solid {AU_GOLD};
     }}
 }}
-
-
-
-[data-testid="stAppViewContainer"],
-[data-testid="stMain"],
-[data-testid="stMainBlockContainer"],
-.block-container {
-    overflow: visible !important;
-    min-height: auto !important;
-    height: auto !important;
-    padding-bottom: 2rem !important;
-}
-
-.site-footer {
-    position: relative !important;
-    z-index: 101;
-    margin: 28px calc(-1 * var(--page-pad, 2rem)) 0 calc(-1 * (295px + var(--page-pad, 2rem)));
-    padding: 28px 24px 28px;
-    background: #0F2744;
-    color: #ffffff;
-    border-top: 3px solid #D49B27;
-    overflow: visible !important;
-}
 </style>
 """,
     unsafe_allow_html=True,
@@ -538,7 +532,7 @@ def site_header(active: str) -> None:
     on = lambda key: ' class="active"' if key == active else ""
     st.markdown(
         f'<div class="site-header">'
-        f'<div class="site-brand">{logo_html()}<div class="site-name"><b>Central Library</b></div></div>'
+        f'<div class="site-brand">{logo_html()}<div class="site-name"><b>Central Library</b><span>Usage Statistics Portal</span></div></div>'
         f'<div class="site-center">Library Data Portal</div>'
         f'<div class="site-nav"><a href="./" target="_self"{on("dashboard")}>Usage Dashboard</a>'
         f'<a href="admin" target="_self"{on("admin")}>Admin</a></div>'
