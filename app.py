@@ -1,9 +1,9 @@
 """
 Alliance University Central Library — Usage Statistics Dashboard
 Brand design aligned with alliance.edu.in, transparent header logo,
-sticky top navigation bar, flush left filter panel, sticky Applied filters bar,
-chart-only public dashboard, native Light/Dark theme support,
-and recursive Google Drive sync.
+3-zone sticky top navigation bar (Logo + Central Library | Library Data Portal | Usage Dashboard & Admin),
+flush left filter panel, sticky Applied filters bar, chart-only public dashboard,
+native Light/Dark theme support, and recursive Google Drive sync.
 
 Requires: streamlit>=1.36, plotly>=5.20, pandas>=2.2, openpyxl, Pillow
 Recommended: python-calamine (much faster Excel loading)
@@ -98,7 +98,7 @@ html, body, [class*="css"], .stMarkdown, button, input {{
     display: none !important; visibility: hidden !important; height: 0 !important;
 }}
 
-/* ---------- Always-visible sticky top navigation header ---------- */
+/* ---------- Always-visible sticky top navigation header (Left | Center | Right) ---------- */
 .site-header {{
     position: fixed !important;
     top: 0 !important;
@@ -106,9 +106,9 @@ html, body, [class*="css"], .stMarkdown, button, input {{
     right: 0 !important;
     height: {HEADER_H}px !important;
     z-index: 999999 !important;
-    display: flex !important;
+    display: grid !important;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    justify-content: space-between;
     gap: 16px;
     padding: 0 24px;
     margin: 0 !important;
@@ -116,13 +116,23 @@ html, body, [class*="css"], .stMarkdown, button, input {{
     border-bottom: 3px solid {AU_GOLD};
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
 }}
-.site-brand {{ display: flex; align-items: center; gap: 14px; min-width: 0; }}
+.site-brand {{ display: flex; align-items: center; gap: 14px; min-width: 0; justify-self: start; }}
 .site-logo {{ display: flex; align-items: center; }}
 .site-logo img {{ max-height: 50px; max-width: 260px; width: auto; object-fit: contain; display: block; }}
 .site-name {{ border-left: 1px solid rgba(128, 128, 128, 0.3); padding-left: 14px; min-width: 0; }}
 .site-name b {{ display: block; font-size: 1.05rem; line-height: 1.25; }}
 .site-name span {{ display: block; opacity: 0.72; font-size: .78rem; }}
-.site-nav {{ display: flex; gap: 6px; flex: 0 0 auto; }}
+
+.site-center {{
+    justify-self: center;
+    text-align: center;
+    font-weight: 700;
+    font-size: 1.15rem;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+}}
+
+.site-nav {{ display: flex; gap: 8px; flex: 0 0 auto; justify-self: end; }}
 .site-nav a, .site-nav a:visited {{
     color: inherit !important; text-decoration: none !important; font-weight: 600;
     font-size: .88rem; padding: 8px 15px; border-radius: 8px;
@@ -174,7 +184,6 @@ section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
     overflow-y: auto !important;
     overflow-x: hidden !important;
 }}
-/* drop-down menus must open above the fixed header and panel */
 [data-baseweb="popover"] {{ z-index: 1000001 !important; }}
 section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: pointer; font-weight: 600; }}
 [data-testid="stSidebarUserContent"] {{
@@ -255,7 +264,6 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 .stTabs [aria-selected="true"] {{ color: {AU_MAROON} !important; border-bottom-color: {AU_MAROON} !important; }}
 
 /* ---------- Website footer: appears where the page ends, full width ---------- */
-/* the content area runs under the fixed panel and is padded past it, so the footer can reach the left edge */
 [data-testid="stMain"] {{ margin-left: 0 !important; width: 100% !important; }}
 .block-container, [data-testid="stMainBlockContainer"] {{
     padding-left: calc({SIDEBAR_W}px + {PAGE_PAD}) !important;
@@ -264,7 +272,6 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
     display: flex; flex-direction: column;
 }}
 [data-testid="stMainBlockContainer"] > div {{ flex: 1 0 auto; }}
-/* on short pages, push the footer to the bottom of the screen */
 [data-testid="stElementContainer"]:has(.site-footer), .element-container:has(.site-footer) {{ margin-top: auto; }}
 .site-footer {{
     position: relative; z-index: 101;
@@ -288,9 +295,14 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 [data-testid="stMain"] .stRadio [role="radiogroup"] label:has(input:checked) {{ border-color: {AU_MAROON}; background: rgba(139, 30, 36, 0.14); font-weight: 600; }}
 [data-stale="true"] {{ opacity: 1 !important; transition: none !important; }}
 
+@media (max-width: 960px) {{
+    .site-header {{ display: flex !important; justify-content: space-between; padding: 0 14px; gap: 8px; }}
+    .site-center {{ font-size: .95rem; }}
+}}
+
 @media (max-width: 767px) {{
     .site-header {{ padding: 0 12px; gap: 8px; }}
-    .site-name {{ display: none; }}
+    .site-name, .site-center {{ display: none; }}
     .site-logo img {{ max-width: 170px; max-height: 44px; }}
     .site-nav a {{ padding: 7px 9px; font-size: .78rem; }}
     [data-testid="stAppViewContainer"] {{ flex-direction: column !important; }}
@@ -499,14 +511,14 @@ def logo_html(css_class: str = "site-logo") -> str:
 
 
 def site_header(active: str) -> None:
-    website = html.escape(str(_secret("website_url", "https://www.alliance.edu.in")), quote=True)
     on = lambda key: ' class="active"' if key == active else ""
     st.markdown(
-        f'<div class="site-header"><div class="site-brand">{logo_html()}'
-        f'<div class="site-name"><b>Central Library</b><span>Usage Statistics Portal</span></div></div>'
-        f'<div class="site-nav"><a href="./" target="_self"{on("dashboard")}>Dashboard</a>'
-        f'<a href="admin" target="_self"{on("admin")}>Admin</a>'
-        f'<a href="{website}" target="_blank" rel="noopener">University website</a></div></div>',
+        f'<div class="site-header">'
+        f'<div class="site-brand">{logo_html()}<div class="site-name"><b>Central Library</b><span>Usage Statistics Portal</span></div></div>'
+        f'<div class="site-center">Library Data Portal</div>'
+        f'<div class="site-nav"><a href="./" target="_self"{on("dashboard")}>Usage Dashboard</a>'
+        f'<a href="admin" target="_self"{on("admin")}>Admin</a></div>'
+        f'</div>',
         unsafe_allow_html=True,
     )
 
@@ -1117,7 +1129,6 @@ def get_admin_password() -> str:
     try:
         if "admin_password" in st.secrets:
             return str(st.secrets["admin_password"]).strip()
-        # In TOML, a line written below [gcp_service_account] belongs to that section
         for key in st.secrets:
             section = st.secrets[key]
             if hasattr(section, "keys") and "admin_password" in section:
@@ -1204,7 +1215,6 @@ def dashboard_page():
     )
     st.write("")
 
-    # Only the chosen view is calculated and drawn (st.tabs would build all five on every click)
     views = ["Overview", "Footfall", "Circulation", "Online vs. Physical Usage", "Membership & Face Reg"]
     view = st.radio("View", views, horizontal=True, key="view", label_visibility="collapsed")
 
