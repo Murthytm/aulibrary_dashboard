@@ -1,7 +1,7 @@
 """
 Alliance University Central Library — Usage Statistics Dashboard
 Brand design aligned with alliance.edu.in, transparent header logo,
-sticky top navigation bar, applied-filters summary above the filter panel,
+sticky top navigation bar, flush left filter panel with Applied filters at top,
 chart-only public dashboard, native Light/Dark theme support,
 and recursive Google Drive sync.
 
@@ -66,7 +66,7 @@ html, body, [class*="css"], .stMarkdown, button, input {{
     font-family: 'Inter', 'Segoe UI', sans-serif;
 }}
 .block-container, [data-testid="stMainBlockContainer"] {{
-    padding: 0.75rem clamp(.75rem, 2.2vw, 2.4rem) 3rem !important;
+    padding: 0.65rem clamp(.75rem, 2.2vw, 2.4rem) 3rem !important;
     max-width: 100% !important;
     width: 100%;
 }}
@@ -93,6 +93,7 @@ html, body, [class*="css"], .stMarkdown, button, input {{
     justify-content: space-between;
     gap: 16px;
     padding: 0 24px;
+    margin: 0 !important;
     background-color: var(--background-color);
     border-bottom: 3px solid {AU_GOLD};
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
@@ -120,22 +121,48 @@ html, body, [class*="css"], .stMarkdown, button, input {{
 
 [data-testid="stAppViewContainer"] {{
     padding-top: {HEADER_H}px !important;
+    margin-top: 0 !important;
 }}
 
-/* ---------- Fixed left filter panel (uses native Streamlit sidebar theme) ---------- */
+/* ---------- Fixed left filter panel flush against header (zero gap) ---------- */
 [data-testid="stSidebarCollapseButton"], [data-testid="stSidebarCollapsedControl"],
 [data-testid="collapsedControl"], [data-testid="stExpandSidebarButton"],
-[data-testid="stSidebarResizeHandle"] {{ display: none !important; }}
-section[data-testid="stSidebar"] {{
-    display: block !important; visibility: visible !important; transform: none !important;
-    margin-left: 0 !important; left: 0 !important; width: 295px !important; min-width: 295px !important;
-    max-width: 295px !important; height: calc(100vh - {HEADER_H}px) !important;
-    top: {HEADER_H}px !important;
-    border-right: 1px solid rgba(128, 128, 128, 0.25);
+[data-testid="stSidebarResizeHandle"], [data-testid="stSidebarHeader"] {{
+    display: none !important;
+    height: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
 }}
-section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
-[data-testid="stSidebarHeader"] {{ height: .6rem !important; min-height: 0 !important; padding: 0 !important; }}
-[data-testid="stSidebarUserContent"] {{ padding-top: .4rem !important; }}
+section[data-testid="stSidebar"] {{
+    display: block !important;
+    visibility: visible !important;
+    transform: none !important;
+    position: fixed !important;
+    top: {HEADER_H}px !important;
+    left: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 295px !important;
+    min-width: 295px !important;
+    max-width: 295px !important;
+    height: calc(100vh - {HEADER_H}px) !important;
+    border-right: 1px solid rgba(128, 128, 128, 0.25);
+    z-index: 99990 !important;
+}}
+section[data-testid="stSidebar"] > div,
+section[data-testid="stSidebar"] > div > div {{
+    width: 100% !important;
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+}}
+[data-testid="stSidebarUserContent"] {{
+    padding: 0.45rem 1rem 1.5rem !important;
+    margin-top: 0 !important;
+}}
+[data-testid="stMain"] {{
+    margin-left: 295px !important;
+}}
 .side-title {{ font-weight: 700; font-size: 1.02rem; padding-bottom: 8px; border-bottom: 2px solid {AU_GOLD}; }}
 
 .admin-badge {{
@@ -144,10 +171,10 @@ section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
     padding:2px 10px; font-size:.68rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; margin-top:6px;
 }}
 
-/* ---------- Applied filters box above the filter panel ---------- */
+/* ---------- Applied filters box at top of filter panel ---------- */
 .applied-box {{
-    margin: 0 0 14px;
-    padding: 10px 12px;
+    margin: 0 0 12px;
+    padding: 9px 11px;
     border-radius: 10px;
     background: rgba(128, 128, 128, 0.08);
     border: 1px solid rgba(128, 128, 128, 0.25);
@@ -249,6 +276,7 @@ section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
     .site-logo img {{ max-width: 170px; max-height: 44px; }}
     .site-nav a {{ padding: 7px 9px; font-size: .78rem; }}
     [data-testid="stAppViewContainer"] {{ flex-direction: column !important; }}
+    [data-testid="stMain"] {{ margin-left: 0 !important; }}
     section[data-testid="stSidebar"] {{
         position: relative !important; top: 0 !important; width: 100% !important; min-width: 100% !important;
         max-width: 100% !important; height: auto !important; flex: none !important;
@@ -1002,7 +1030,7 @@ def dashboard_page():
     us_df = add_cycle_columns(data["total_usage"]) if not data["total_usage"].empty else pd.DataFrame()
     st_df = data["students"].copy()
 
-    # Determine active filters first so "Applied filters" sits at the very top above the filter panel
+    # Render "Applied filters" at the very top of the sidebar above the Filters panel
     cycle = st.session_state.get("f_year_type", list(CYCLES)[0])
     if cycle not in CYCLES:
         cycle = list(CYCLES)[0]
