@@ -5,7 +5,8 @@ sticky top navigation bar, flush left filter panel, sticky Applied filters bar,
 chart-only public dashboard, native Light/Dark theme support,
 and recursive Google Drive sync.
 
-Requires: streamlit>=1.36, plotly>=5.20, pandas, openpyxl, Pillow
+Requires: streamlit>=1.36, plotly>=5.20, pandas>=2.2, openpyxl, Pillow
+Recommended: python-calamine (much faster Excel loading)
 """
 import base64
 from datetime import datetime
@@ -15,6 +16,7 @@ from io import BytesIO
 import os
 from pathlib import Path
 import re
+import threading
 import time
 import urllib.request
 
@@ -278,6 +280,14 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 .footer-bottom {{ margin-top: 20px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .2); font-size: .78rem; opacity: .75; text-align: center; }}
 [data-testid="stSidebarUserContent"] {{ padding-bottom: {FOOTER_SPACE}px !important; }}
 
+/* ---------- View switcher & instant feel ---------- */
+.stRadio [role="radiogroup"][aria-orientation="horizontal"], [data-testid="stMain"] .stRadio [role="radiogroup"] {{ gap: 8px; flex-wrap: wrap; }}
+[data-testid="stMain"] .stRadio [role="radiogroup"] label {{
+    border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 999px; padding: 6px 14px; margin: 0; cursor: pointer;
+}}
+[data-testid="stMain"] .stRadio [role="radiogroup"] label:has(input:checked) {{ border-color: {AU_MAROON}; background: rgba(139, 30, 36, 0.14); font-weight: 600; }}
+[data-stale="true"] {{ opacity: 1 !important; transition: none !important; }}
+
 @media (max-width: 767px) {{
     .site-header {{ padding: 0 12px; gap: 8px; }}
     .site-name {{ display: none; }}
@@ -467,6 +477,7 @@ def _fetch_transparent_logo(url: str) -> str:
         return url
 
 
+@st.cache_data(ttl=86400, show_spinner=False)
 def _resolve_logo_uri() -> str:
     configured_url = str(_secret("logo_url", "") or "").strip() or DEFAULT_LOGO_URL
     if configured_url.startswith(("http://", "https://")):
@@ -571,6 +582,14 @@ def normalise_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def open_excel(raw: bytes) -> pd.ExcelFile:
+    """Use the much faster 'calamine' reader if python-calamine is installed."""
+    try:
+        return pd.ExcelFile(BytesIO(raw), engine="calamine")
+    except Exception:
+        return pd.ExcelFile(BytesIO(raw))
+
+
 def classify_and_parse(uploaded_files) -> dict:
     footfall_list, trans_list, usage_list, student_list, unrecognized = [], [], [], [], []
 
@@ -578,7 +597,7 @@ def classify_and_parse(uploaded_files) -> dict:
         raw = f.getvalue()
         fname = f.name
         try:
-            xl = pd.ExcelFile(BytesIO(raw))
+            xl = open_excel(raw)
         except Exception:
             unrecognized.append(f"{fname} -> (unreadable file)")
             continue
@@ -681,7 +700,9 @@ def filter_time(df: pd.DataFrame, cycle_col: str, years: list, months: list) -> 
         return df
     if years:
         df = df[df[cycle_col].isin(years)]
-    return df[df["MonthName"].isin(months)]
+    if len(months) < 12:
+        df = df[df["MonthName"].isin(months)]
+    return df
 
 
 def filter_values(df: pd.DataFrame, column: str, selected: list) -> pd.DataFrame:
@@ -851,7 +872,6 @@ def _list_subfolders(svc, root_id: str) -> list:
     return folder_ids
 
 
-@st.cache_data(ttl=DRIVE_TTL, show_spinner="Checking Google Drive…")
 def _drive_list(folder_id: str) -> list:
     svc = _drive_service()
     all_folders = _list_subfolders(svc, folder_id)
@@ -892,7 +912,6 @@ def _drive_download(svc, item: dict) -> bytes:
     return buf.getvalue()
 
 
-@st.cache_data(show_spinner="Loading library data from Google Drive…")
 def _load_drive(signature: tuple) -> dict:
     svc = _drive_service()
     files = []
@@ -912,7 +931,6 @@ def data_signature() -> tuple:
     return tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in stored_files())
 
 
-@st.cache_data(show_spinner="Loading library data…")
 def _load(signature: tuple) -> dict:
     return classify_and_parse([DiskFile(DATA_DIR / name) for name, _, _ in signature])
 
@@ -921,27 +939,75 @@ def _iso_ts(s: str) -> float:
     return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
 
 
-def file_infos() -> list:
-    if DATA_SOURCE == "gdrive":
-        return [{"name": i["name"], "size": int(i.get("size") or 0), "ts": _iso_ts(i["modifiedTime"])}
-                for i in _drive_list(GDRIVE_FOLDER_ID)]
-    return [{"name": p.name, "size": p.stat().st_size, "ts": p.stat().st_mtime} for p in stored_files()]
+def prepare_data(data: dict) -> dict:
+    """Do the heavy work once per data refresh, not on every filter click."""
+    cycled = {k: add_cycle_columns(data[k]) if not data[k].empty else pd.DataFrame()
+              for k in ("footfall", "transactions", "total_usage")}
+    cycled["students"] = data["students"]
+    data["cycled"] = cycled
+    data["years"] = {col: sorted(set().union(*[set(cycled[k][col]) for k in ("footfall", "transactions", "total_usage")
+                                               if not cycled[k].empty]))
+                     for col, _ in CYCLES.values()}
+    data["options"] = {col: sorted(set().union(*[set(data[k][col].dropna().astype(str)) for k in DATASETS
+                                                 if col in data[k].columns]))
+                       for col in COLUMN_ALIASES}
+    return data
+
+
+@st.cache_resource
+def _store() -> dict:
+    """One copy of the prepared data, shared by every visitor. Treat the tables as read-only."""
+    return {"lock": threading.Lock(), "data": None, "signature": None, "files": [],
+            "checked": 0.0, "error": None, "busy": False}
+
+
+def refresh_store(store: dict, force: bool = False) -> None:
+    """Check the data source and reload only if files changed. Old data stays visible until the new is ready."""
+    with store["lock"]:
+        try:
+            if DATA_SOURCE == "gdrive":
+                items = _drive_list(GDRIVE_FOLDER_ID)
+                signature = tuple((i["id"], i["modifiedTime"], i["name"], i["mimeType"]) for i in items)
+                files = [{"name": i["name"], "size": int(i.get("size") or 0), "ts": _iso_ts(i["modifiedTime"])}
+                         for i in items]
+                loader = _load_drive
+            else:
+                signature = data_signature()
+                files = [{"name": p.name, "size": p.stat().st_size, "ts": p.stat().st_mtime} for p in stored_files()]
+                loader = _load
+            if force or signature != store["signature"]:
+                data = prepare_data(loader(signature)) if signature else None
+                store.update(data=data, signature=signature)
+            store.update(files=files, error=None)
+        except Exception as e:
+            store["error"] = f"{type(e).__name__}: {e}"
+        finally:
+            store.update(checked=time.time(), busy=False)
 
 
 def get_data():
-    if DATA_SOURCE == "gdrive":
-        try:
-            items = _drive_list(GDRIVE_FOLDER_ID)
-            st.session_state.pop("drive_error", None)
-            if not items:
-                return None
-            sig = tuple((i["id"], i["modifiedTime"], i["name"], i["mimeType"]) for i in items)
-            return _load_drive(sig)
-        except Exception as e:
-            st.session_state["drive_error"] = f"{type(e).__name__}: {e}"
-            return None
-    sig = data_signature()
-    return _load(sig) if sig else None
+    store = _store()
+    age = time.time() - store["checked"]
+    if DATA_SOURCE == "local":
+        if data_signature() != store["signature"]:
+            with st.spinner("Loading library data…"):
+                refresh_store(store)
+    elif store["signature"] is None:  # first visit after the app starts
+        if not store["error"] or age > 30:
+            with st.spinner("Loading library data from Google Drive…"):
+                refresh_store(store)
+    elif age > DRIVE_TTL and not store["busy"]:  # re-check quietly; nobody waits
+        store["busy"] = True
+        threading.Thread(target=refresh_store, args=(store,), daemon=True).start()
+    if store["error"]:
+        st.session_state["drive_error"] = store["error"]
+    else:
+        st.session_state.pop("drive_error", None)
+    return store["data"]
+
+
+def file_infos() -> list:
+    return _store()["files"]
 
 
 def fmt_ts(ts: float) -> str:
@@ -1066,10 +1132,7 @@ def dashboard_page():
         st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
         return
 
-    ff_df = add_cycle_columns(data["footfall"]) if not data["footfall"].empty else pd.DataFrame()
-    tr_df = add_cycle_columns(data["transactions"]) if not data["transactions"].empty else pd.DataFrame()
-    us_df = add_cycle_columns(data["total_usage"]) if not data["total_usage"].empty else pd.DataFrame()
-    st_df = data["students"].copy()
+    ff_df, tr_df, us_df, st_df = (data["cycled"][k] for k in DATASETS)
 
     sidebar_title("Filters")
     st.sidebar.caption("Nothing ticked means all.")
@@ -1079,7 +1142,7 @@ def dashboard_page():
     cycle_col = CYCLES[cycle][0]
     cycle_name = cycle.split(" (")[0]
 
-    available_years = sorted(set().union(*[set(d[cycle_col]) for d in (ff_df, tr_df, us_df) if not d.empty]))
+    available_years = data["years"][cycle_col]
     selected_years = check_filter("Year", available_years, f"year_{cycle_col}")
 
     quarters = quarter_map(cycle)
@@ -1095,7 +1158,7 @@ def dashboard_page():
     for column, label, group in [("School_Name", "School / Institute", "school"),
                                  ("Patron_Category", "Patron type", "patron"),
                                  ("Gender", "Gender", "gender")]:
-        options = sorted(set().union(*[set(data[k][column].dropna().astype(str)) for k in DATASETS if column in data[k].columns]))
+        options = data["options"][column]
         if not options:
             continue
         missing = [DATASETS[k] for k in DATASETS if not data[k].empty and column not in data[k].columns]
@@ -1135,14 +1198,14 @@ def dashboard_page():
     )
     st.write("")
 
-    tab_ov, tab_ff, tab_tr, tab_us, tab_st = st.tabs(
-        ["Overview", "Footfall", "Circulation", "Online vs. Physical Usage", "Membership & Face Reg"]
-    )
+    # Only the chosen view is calculated and drawn (st.tabs would build all five on every click)
+    views = ["Overview", "Footfall", "Circulation", "Online vs. Physical Usage", "Membership & Face Reg"]
+    view = st.radio("View", views, horizontal=True, key="view", label_visibility="collapsed")
 
     # =====================================================================
     # TAB 0 — OVERVIEW (Charts & insight cards only)
     # =====================================================================
-    with tab_ov:
+    if view == views[0]:
         insights = []
         if not ff_df.empty and ff_df["Footfall"].sum() > 0:
             m = ff_df.groupby("MonthName")["Footfall"].sum().reindex(months, fill_value=0)
@@ -1224,7 +1287,7 @@ def dashboard_page():
     # =====================================================================
     # TAB 1 — FOOTFALL
     # =====================================================================
-    with tab_ff:
+    if view == views[1]:
         if ff_df.empty:
             empty_state(data["footfall"], "footfall")
         else:
@@ -1316,7 +1379,7 @@ def dashboard_page():
     # =====================================================================
     # TAB 2 — CIRCULATION (Charts only)
     # =====================================================================
-    with tab_tr:
+    if view == views[2]:
         if tr_df.empty:
             empty_state(data["transactions"], "circulation")
         else:
@@ -1380,7 +1443,7 @@ def dashboard_page():
     # =====================================================================
     # TAB 3 — ONLINE VS PHYSICAL USAGE (Charts only)
     # =====================================================================
-    with tab_us:
+    if view == views[3]:
         if us_df.empty:
             empty_state(data["total_usage"], "usage")
         else:
@@ -1439,7 +1502,7 @@ def dashboard_page():
     # =====================================================================
     # TAB 4 — STUDENT MEMBERSHIP & FACE REGISTRATION (Charts only)
     # =====================================================================
-    with tab_st:
+    if view == views[4]:
         if st_df.empty:
             empty_state(data["students"], "student")
         else:
@@ -1609,8 +1672,10 @@ def admin_page():
                     )
                     st.link_button("Open Drive folder", f"https://drive.google.com/drive/folders/{GDRIVE_FOLDER_ID}", **STRETCH)
                     if st.button("Refresh now", type="primary", **STRETCH):
-                        st.cache_data.clear()
-                        st.session_state["flash"] = "Data refreshed from Google Drive."
+                        with st.spinner("Refreshing from Google Drive…"):
+                            refresh_store(_store(), force=True)
+                        st.session_state["flash"] = ("Data refreshed. The public dashboard is already using it."
+                                                     if not _store()["error"] else "Refresh failed; showing the previous data.")
                         st.rerun()
                 else:
                     panel_header("Upload workbooks", "Footfall, Transactions, Total Usage and Student List")
