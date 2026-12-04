@@ -57,6 +57,19 @@ CIRC_COLORS = {"Checkout": STD_BLUE, "Checkin": STD_GREEN, "Renewal": STD_ORANGE
 
 HEADER_H = 74
 
+# =====================================================================
+# FOOTER CONTENT  —  EDIT HERE
+# Replace each "#" with your link, e.g. "https://www.alliance.edu.in/contact-us/"
+# =====================================================================
+FOOTER_ABOUT = "Add a short description of the Central Library here."
+FOOTER_COLUMNS = {
+    "Quick links": [("Library home", "#"), ("Online catalogue (OPAC)", "#"), ("E-resources", "#"), ("Institutional repository", "#")],
+    "University": [("Alliance University", "https://www.alliance.edu.in"), ("About us", "#"), ("Admissions", "#"), ("Contact us", "#")],
+    "Follow us": [("Facebook", "#"), ("Instagram", "#"), ("LinkedIn", "#"), ("YouTube", "#")],
+}
+FOOTER_CONTACT = ["Address: add here", "Phone: add here", "Email: add here"]
+FOOTER_COPYRIGHT = "Alliance University Central Library. All rights reserved."
+
 st.markdown(
     f"""
 <style>
@@ -235,6 +248,19 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 .stTabs [data-baseweb="tab-list"] {{ gap: 6px; border-bottom: 1px solid rgba(128, 128, 128, 0.25); overflow-x: auto; }}
 .stTabs [data-baseweb="tab"] {{ height: 44px; padding: 0 16px; font-weight: 600; border-radius: 10px 10px 0 0; }}
 .stTabs [aria-selected="true"] {{ color: {AU_MAROON} !important; border-bottom-color: {AU_MAROON} !important; }}
+
+/* ---------- Website footer ---------- */
+.site-footer {{
+    margin: 28px calc(-1 * clamp(.75rem, 2.2vw, 2.4rem)) -3rem;
+    padding: 28px clamp(.75rem, 2.2vw, 2.4rem) 16px;
+    background: {AU_NAVY}; color: #ffffff; border-top: 3px solid {AU_GOLD};
+}}
+.footer-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 22px; }}
+.footer-head {{ color: {AU_GOLD}; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 9px; }}
+.footer-text {{ font-size: .84rem; line-height: 1.7; opacity: .88; }}
+.site-footer a, .site-footer a:visited {{ display: block; color: #ffffff !important; text-decoration: none !important; font-size: .84rem; line-height: 1.9; opacity: .88; }}
+.site-footer a:hover {{ color: {AU_GOLD} !important; opacity: 1; }}
+.footer-bottom {{ margin-top: 20px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .2); font-size: .78rem; opacity: .75; text-align: center; }}
 
 @media (max-width: 767px) {{
     .site-header {{ padding: 0 12px; gap: 8px; }}
@@ -451,6 +477,28 @@ def site_header(active: str) -> None:
         f'<div class="site-nav"><a href="./" target="_self"{on("dashboard")}>Dashboard</a>'
         f'<a href="admin" target="_self"{on("admin")}>Admin</a>'
         f'<a href="{website}" target="_blank" rel="noopener">University website</a></div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _footer_link(label: str, url: str) -> str:
+    new_tab = ' target="_blank" rel="noopener"' if url.startswith("http") else ' target="_self"'
+    return f'<a href="{html.escape(url, quote=True)}"{new_tab}>{html.escape(label)}</a>'
+
+
+def site_footer() -> None:
+    """Website footer; edit the FOOTER_* values near the top of this file."""
+    about = (f'<div><div class="footer-head">Central Library</div>'
+             f'<div class="footer-text">{html.escape(FOOTER_ABOUT)}</div></div>')
+    links = "".join(
+        f'<div><div class="footer-head">{html.escape(title)}</div>{"".join(_footer_link(*i) for i in items)}</div>'
+        for title, items in FOOTER_COLUMNS.items()
+    )
+    contact = (f'<div><div class="footer-head">Contact</div>'
+               f'<div class="footer-text">{"<br>".join(html.escape(c) for c in FOOTER_CONTACT)}</div></div>')
+    st.markdown(
+        f'<div class="site-footer"><div class="footer-grid">{about}{links}{contact}</div>'
+        f'<div class="footer-bottom">© {datetime.now(IST).year} {html.escape(FOOTER_COPYRIGHT)}</div></div>',
         unsafe_allow_html=True,
     )
 
@@ -1621,3 +1669,4 @@ try:
 except TypeError:
     pg = st.navigation([DASH_PAGE, ADMIN_PAGE])
 pg.run()
+site_footer()  # shown at the bottom of every page
