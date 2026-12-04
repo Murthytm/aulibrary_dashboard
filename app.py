@@ -56,7 +56,9 @@ ONLINE_PHYSICAL = {"Online Usage": STD_BLUE, "Physical Usage": STD_ORANGE}
 CIRC_COLORS = {"Checkout": STD_BLUE, "Checkin": STD_GREEN, "Renewal": STD_ORANGE}
 
 HEADER_H = 74
-FOOTER_H = 46
+FOOTER_SPACE = 340  # extra scroll room in the filter panel, so no filter stays hidden behind the footer
+SIDEBAR_W = 295
+PAGE_PAD = "clamp(.75rem, 2.2vw, 2.4rem)"
 
 # =====================================================================
 # FOOTER CONTENT  —  EDIT HERE
@@ -160,7 +162,7 @@ section[data-testid="stSidebar"] {{
     width: 295px !important;
     min-width: 295px !important;
     max-width: 295px !important;
-    height: calc(100vh - {HEADER_H + FOOTER_H}px) !important;
+    height: calc(100vh - {HEADER_H}px) !important;
     border-right: 1px solid rgba(128, 128, 128, 0.25);
     z-index: 100 !important;
 }}
@@ -250,31 +252,31 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 .stTabs [data-baseweb="tab"] {{ height: 44px; padding: 0 16px; font-weight: 600; border-radius: 10px 10px 0 0; }}
 .stTabs [aria-selected="true"] {{ color: {AU_MAROON} !important; border-bottom-color: {AU_MAROON} !important; }}
 
-/* ---------- Full-width website footer (also under the filter panel) ---------- */
+/* ---------- Website footer: appears where the page ends, full width ---------- */
+/* the content area runs under the fixed panel and is padded past it, so the footer can reach the left edge */
+[data-testid="stMain"] {{ margin-left: 0 !important; width: 100% !important; }}
+.block-container, [data-testid="stMainBlockContainer"] {{
+    padding-left: calc({SIDEBAR_W}px + {PAGE_PAD}) !important;
+    padding-bottom: 0 !important;
+    min-height: calc(100vh - {HEADER_H}px);
+    display: flex; flex-direction: column;
+}}
+[data-testid="stMainBlockContainer"] > div {{ flex: 1 0 auto; }}
+/* on short pages, push the footer to the bottom of the screen */
+[data-testid="stElementContainer"]:has(.site-footer), .element-container:has(.site-footer) {{ margin-top: auto; }}
 .site-footer {{
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 999998;
+    position: relative; z-index: 101;
+    margin: 28px calc(-1 * {PAGE_PAD}) 0 calc(-1 * ({SIDEBAR_W}px + {PAGE_PAD}));
+    padding: 28px 24px 16px;
     background: {AU_NAVY}; color: #ffffff; border-top: 3px solid {AU_GOLD};
-}}
-.site-footer summary {{
-    height: {FOOTER_H - 3}px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 0 24px; cursor: pointer; list-style: none; font-size: .8rem;
-}}
-.site-footer summary::-webkit-details-marker {{ display: none; }}
-.footer-toggle {{ color: {AU_GOLD}; font-weight: 700; white-space: nowrap; }}
-.footer-toggle::after {{ content: " ▲"; }}
-.site-footer details[open] .footer-toggle::after {{ content: " ▼"; }}
-.footer-panel {{
-    position: absolute; left: 0; right: 0; bottom: 100%; background: {AU_NAVY};
-    border-top: 3px solid {AU_GOLD}; padding: 24px; box-shadow: 0 -8px 24px rgba(0, 0, 0, .25);
-    max-height: calc(100vh - {HEADER_H + FOOTER_H + 12}px); overflow-y: auto;
 }}
 .footer-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 22px; }}
 .footer-head {{ color: {AU_GOLD}; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 9px; }}
 .footer-text {{ font-size: .84rem; line-height: 1.7; opacity: .88; }}
 .site-footer a, .site-footer a:visited {{ display: block; color: #ffffff !important; text-decoration: none !important; font-size: .84rem; line-height: 1.9; opacity: .88; }}
 .site-footer a:hover {{ color: {AU_GOLD} !important; opacity: 1; }}
-/* keep the last chart clear of the footer bar */
-.block-container, [data-testid="stMainBlockContainer"] {{ padding-bottom: {FOOTER_H + 24}px !important; }}
+.footer-bottom {{ margin-top: 20px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .2); font-size: .78rem; opacity: .75; text-align: center; }}
+[data-testid="stSidebarUserContent"] {{ padding-bottom: {FOOTER_SPACE}px !important; }}
 
 @media (max-width: 767px) {{
     .site-header {{ padding: 0 12px; gap: 8px; }}
@@ -283,6 +285,9 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
     .site-nav a {{ padding: 7px 9px; font-size: .78rem; }}
     [data-testid="stAppViewContainer"] {{ flex-direction: column !important; }}
     [data-testid="stMain"] {{ margin-left: 0 !important; width: 100% !important; }}
+    .block-container, [data-testid="stMainBlockContainer"] {{ padding-left: {PAGE_PAD} !important; min-height: 0; }}
+    .site-footer {{ margin-left: calc(-1 * {PAGE_PAD}); }}
+    [data-testid="stSidebarUserContent"] {{ padding-bottom: 1.5rem !important; }}
     section[data-testid="stSidebar"] {{
         position: relative !important; top: 0 !important; width: 100% !important; min-width: 100% !important;
         max-width: 100% !important; height: auto !important; flex: none !important;
@@ -511,10 +516,8 @@ def site_footer() -> None:
     contact = (f'<div><div class="footer-head">Contact</div>'
                f'<div class="footer-text">{"<br>".join(html.escape(c) for c in FOOTER_CONTACT)}</div></div>')
     st.markdown(
-        f'<div class="site-footer"><details><summary>'
-        f'<span>© {datetime.now(IST).year} {html.escape(FOOTER_COPYRIGHT)}</span>'
-        f'<span class="footer-toggle">Links &amp; contact</span></summary>'
-        f'<div class="footer-panel"><div class="footer-grid">{about}{links}{contact}</div></div></details></div>',
+        f'<div class="site-footer"><div class="footer-grid">{about}{links}{contact}</div>'
+        f'<div class="footer-bottom">© {datetime.now(IST).year} {html.escape(FOOTER_COPYRIGHT)}</div></div>',
         unsafe_allow_html=True,
     )
 
@@ -1685,4 +1688,4 @@ try:
 except TypeError:
     pg = st.navigation([DASH_PAGE, ADMIN_PAGE])
 pg.run()
-site_footer()  # fixed bar at the bottom of every page
+site_footer()  # at the end of every page
