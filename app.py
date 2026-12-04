@@ -1,8 +1,8 @@
 """
 Alliance University Central Library — Usage Statistics Dashboard
-Brand design aligned with alliance.edu.in, transparent header logo,
-sticky active-filter bar below header, chart-only public dashboard,
-automatic Light/Dark theme support, and recursive Google Drive sync.
+Locked Alliance University brand theme (independent of browser Dark/Light mode),
+transparent header logo, sticky top navigation, sticky active-filter bar,
+chart-only public dashboard, and recursive Google Drive sync.
 
 Requires: streamlit>=1.36, plotly>=5.20, pandas, openpyxl, Pillow
 """
@@ -24,7 +24,7 @@ from plotly.subplots import make_subplots
 import streamlit as st
 
 # =====================================================================
-# 0. PAGE CONFIG, DESIGN TOKENS & ADAPTIVE THEME CSS
+# 0. PAGE CONFIG, LOCKED ALLIANCE UNIVERSITY BRAND TOKENS & CSS
 # =====================================================================
 st.set_page_config(
     page_title="Central Library — Usage Statistics | Alliance University",
@@ -35,11 +35,16 @@ st.set_page_config(
 
 DEFAULT_LOGO_URL = "https://aulibrary.alliance.edu.in/web/sites/default/files/aulogonaac.png"
 
-# Alliance University structural design tokens (alliance.edu.in)
+# Locked Alliance University brand palette (alliance.edu.in)
 AU_MAROON = "#8B1E24"
 AU_MAROON_DARK = "#5E1216"
 AU_NAVY = "#0F2744"
 AU_GOLD = "#D49B27"
+AU_BG = "#F5F7FA"
+AU_CARD = "#FFFFFF"
+AU_SIDEBAR = "#EEF2F7"
+AU_MUTED = "#5A6A85"
+AU_BORDER = "#DCE3EC"
 
 # Standard high-clarity chart palette
 STD_BLUE = "#1F77B4"
@@ -55,25 +60,32 @@ CAT_COLORS = [STD_BLUE, STD_ORANGE, STD_GREEN, STD_RED, STD_PURPLE, STD_TEAL, ST
 ONLINE_PHYSICAL = {"Online Usage": STD_BLUE, "Physical Usage": STD_ORANGE}
 CIRC_COLORS = {"Checkout": STD_BLUE, "Checkin": STD_GREEN, "Renewal": STD_ORANGE}
 
+HEADER_H = 74
+
 st.markdown(
     f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
 :root {{
+    color-scheme: light only;
     --au-maroon: {AU_MAROON};
     --au-maroon-dark: {AU_MAROON_DARK};
     --au-navy: {AU_NAVY};
     --au-gold: {AU_GOLD};
-    --card-bg: var(--secondary-background-color, rgba(128,128,128,.07));
-    --page-bg: var(--background-color, #ffffff);
-    --fg: var(--text-color, #1E293B);
-    --muted: color-mix(in srgb, var(--text-color, #1E293B) 65%, transparent);
-    --border: rgba(128, 128, 128, 0.24);
+    --header-h: {HEADER_H}px;
+    --page-bg: {AU_BG};
+    --card-bg: {AU_CARD};
+    --sidebar-bg: {AU_SIDEBAR};
+    --fg: {AU_NAVY};
+    --muted: {AU_MUTED};
+    --border: {AU_BORDER};
 }}
 
-html, body, [class*="css"], .stMarkdown, button, input {{
+html, body, [class*="css"], .stMarkdown, button, input, [data-testid="stAppViewContainer"], [data-testid="stMain"] {{
     font-family: 'Inter', 'Segoe UI', sans-serif;
+    background-color: var(--page-bg) !important;
+    color: var(--fg) !important;
 }}
 .block-container, [data-testid="stMainBlockContainer"] {{
     padding: 0.75rem clamp(.75rem, 2.2vw, 2.4rem) 3rem !important;
@@ -90,31 +102,45 @@ html, body, [class*="css"], .stMarkdown, button, input {{
     display: none !important; visibility: hidden !important; height: 0 !important;
 }}
 
-/* ---------- Fixed full-width website header ---------- */
+/* ---------- Always-visible sticky top navigation header ---------- */
 .site-header {{
-    position: fixed; top: 0; left: 0; right: 0; height: 74px; z-index: 999999;
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    height: var(--header-h) !important;
+    z-index: 999999 !important;
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
     padding: 0 24px;
-    background: var(--page-bg);
-    color: var(--fg);
+    background: #FFFFFF !important;
+    color: var(--au-navy) !important;
     border-bottom: 3px solid var(--au-gold);
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.14);
+    box-shadow: 0 2px 12px rgba(15, 39, 68, 0.10);
 }}
 .site-brand {{ display: flex; align-items: center; gap: 14px; min-width: 0; }}
 .site-logo {{ display: flex; align-items: center; }}
-.site-logo img {{ max-height: 52px; max-width: 260px; width: auto; object-fit: contain; display: block; }}
+.site-logo img {{ max-height: 50px; max-width: 260px; width: auto; object-fit: contain; display: block; }}
 .site-name {{ border-left: 1px solid var(--border); padding-left: 14px; min-width: 0; }}
-.site-name b {{ display: block; color: var(--fg); font-size: 1.05rem; line-height: 1.25; }}
+.site-name b {{ display: block; color: var(--au-navy); font-size: 1.05rem; line-height: 1.25; }}
 .site-name span {{ display: block; color: var(--muted); font-size: .78rem; }}
 .site-nav {{ display: flex; gap: 6px; flex: 0 0 auto; }}
 .site-nav a, .site-nav a:visited {{
-    color: var(--fg) !important; text-decoration: none !important; font-weight: 600;
+    color: var(--au-navy) !important; text-decoration: none !important; font-weight: 600;
     font-size: .88rem; padding: 8px 15px; border-radius: 8px; border: 1px solid transparent;
 }}
-.site-nav a:hover {{ background: var(--card-bg); border-color: var(--border); }}
-.site-nav a.active {{ background: var(--au-maroon); color: #fff !important; }}
+.site-nav a:hover {{ background: var(--sidebar-bg); border-color: var(--border); }}
+.site-nav a.active {{ background: var(--au-maroon); color: #FFFFFF !important; }}
 
-[data-testid="stAppViewContainer"] {{ top: 74px !important; }}
+[data-testid="stAppViewContainer"] {{
+    padding-top: var(--header-h) !important;
+    overflow: visible !important;
+}}
+[data-testid="stMain"] {{
+    overflow: visible !important;
+}}
 
 /* ---------- Fixed left filter panel ---------- */
 [data-testid="stSidebarCollapseButton"], [data-testid="stSidebarCollapsedControl"],
@@ -123,49 +149,67 @@ html, body, [class*="css"], .stMarkdown, button, input {{
 section[data-testid="stSidebar"] {{
     display: block !important; visibility: visible !important; transform: none !important;
     margin-left: 0 !important; left: 0 !important; width: 295px !important; min-width: 295px !important;
-    max-width: 295px !important; height: 100% !important;
-    background: var(--card-bg); border-right: 1px solid var(--border);
+    max-width: 295px !important; height: calc(100vh - var(--header-h)) !important;
+    top: var(--header-h) !important;
+    background: var(--sidebar-bg) !important; border-right: 1px solid var(--border);
 }}
-section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
+section[data-testid="stSidebar"] > div {{ width: 100% !important; background: var(--sidebar-bg) !important; }}
 [data-testid="stSidebarHeader"] {{ height: .6rem !important; min-height: 0 !important; padding: 0 !important; }}
 [data-testid="stSidebarUserContent"] {{ padding-top: .4rem !important; }}
-.side-title {{ color: var(--fg); font-weight: 700; font-size: 1.02rem; padding-bottom: 8px; border-bottom: 2px solid var(--au-gold); }}
+.side-title {{ color: var(--au-navy); font-weight: 700; font-size: 1.02rem; padding-bottom: 8px; border-bottom: 2px solid var(--au-gold); }}
 
-/* ---------- Hero banner ---------- */
-.hero {{
-    background: linear-gradient(120deg, {AU_MAROON_DARK} 0%, {AU_MAROON} 55%, {AU_NAVY} 100%);
-    margin: -0.75rem calc(-1 * clamp(.75rem, 2.2vw, 2.4rem)) 10px;
-    padding: 24px clamp(.75rem, 2.2vw, 2.4rem); position: relative; overflow: hidden; color: #fff;
+/* Force light brand styling on Streamlit form controls regardless of browser theme */
+[data-baseweb="select"] > div, [data-baseweb="input"] > div {{
+    background-color: #FFFFFF !important;
+    color: var(--au-navy) !important;
+    border-color: var(--border) !important;
 }}
-.hero:after {{
-    content: ""; position: absolute; right: -70px; top: -80px; width: 260px; height: 260px;
-    border-radius: 50%; background: rgba(212, 155, 39, .22);
+[data-baseweb="tag"] {{
+    background-color: var(--au-maroon) !important;
+    color: #FFFFFF !important;
 }}
-.hero .eyebrow {{ font-size: .75rem; letter-spacing: .14em; text-transform: uppercase; color: #F7D88B; font-weight: 600; }}
-.hero .title {{ font-size: 1.82rem; font-weight: 700; letter-spacing: -.01em; margin: 3px 0; line-height: 1.2; color: #fff; }}
-.hero .sub {{ color: rgba(255,255,255,.88); font-size: .92rem; margin: 0; }}
-.hero.admin {{ background: linear-gradient(120deg, #0B192C 0%, {AU_NAVY} 60%, #1E3A5F 100%); }}
+.stButton > button {{
+    background-color: #FFFFFF !important;
+    color: var(--au-navy) !important;
+    border: 1px solid var(--border) !important;
+}}
+.stButton > button[kind="primary"] {{
+    background-color: var(--au-maroon) !important;
+    color: #FFFFFF !important;
+    border-color: var(--au-maroon) !important;
+}}
+
 .admin-badge {{
-    display:inline-block; background: rgba(212,155,39,.2); color: var(--au-gold);
+    display:inline-block; background: #FEF3C7; color: #92400E;
     border: 1px solid var(--au-gold); border-radius:999px;
     padding:2px 10px; font-size:.68rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; margin-top:6px;
 }}
 
-/* ---------- Sticky active-filter strip anchored directly under header ---------- */
+/* ---------- Sticky active-filter bar at top (only shown when filters are selected) ---------- */
 .sticky-filters {{
-    position: sticky; top: 74px; z-index: 9990;
-    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-    padding: 9px 14px; margin-bottom: 14px;
-    background: var(--page-bg);
+    position: -webkit-sticky;
+    position: sticky;
+    top: var(--header-h);
+    z-index: 9990;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    background: #FFFFFF;
     border: 1px solid var(--border);
     border-left: 4px solid var(--au-maroon);
     border-radius: 10px;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.10);
+    box-shadow: 0 3px 10px rgba(15, 39, 68, 0.08);
 }}
-.sf-label {{ font-size: .73rem; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin-right: 2px; }}
+.sf-label {{
+    font-size: .73rem; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .07em; color: var(--muted); margin-right: 2px;
+}}
 .sf-chip {{
     display: inline-flex; align-items: center; gap: 5px;
-    background: var(--card-bg); color: var(--fg);
+    background: var(--sidebar-bg); color: var(--au-navy);
     border: 1px solid var(--border); border-radius: 999px;
     padding: 3px 11px; font-size: .79rem; font-weight: 500;
 }}
@@ -175,24 +219,31 @@ section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
 .kpi {{
     background: var(--card-bg); border: 1px solid var(--border); border-left: 5px solid var(--accent);
     border-radius: 14px; padding: 15px 18px 13px; height: 100%;
+    box-shadow: 0 1px 4px rgba(15, 39, 68, 0.05);
 }}
 .kpi-label {{ color: var(--muted); font-size: .73rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }}
-.kpi-value {{ color: var(--fg); font-size: 1.8rem; font-weight: 700; line-height: 1.25; margin-top: 4px; }}
+.kpi-value {{ color: var(--au-navy); font-size: 1.8rem; font-weight: 700; line-height: 1.25; margin-top: 4px; }}
 .kpi-note {{ color: var(--muted); font-size: .79rem; margin-top: 2px; min-height: 1.1em; }}
 
 .insight {{
     background: var(--card-bg); border: 1px solid var(--border); border-top: 3px solid var(--au-gold);
     border-radius: 12px; padding: 13px 15px; height: 100%;
+    box-shadow: 0 1px 4px rgba(15, 39, 68, 0.05);
 }}
-.insight .i-label {{ color: var(--au-gold); font-size: .71rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }}
-.insight .i-value {{ color: var(--fg); font-size: 1.2rem; font-weight: 700; margin: 4px 0 2px; }}
+.insight .i-label {{ color: var(--au-maroon); font-size: .71rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }}
+.insight .i-value {{ color: var(--au-navy); font-size: 1.2rem; font-weight: 700; margin: 4px 0 2px; }}
 .insight .i-note {{ color: var(--muted); font-size: .8rem; }}
 
 /* ---------- Panels, headings & tabs ---------- */
-.panel-title {{ color: var(--fg); font-weight: 700; font-size: 1.02rem; margin: 0; }}
+.panel-title {{ color: var(--au-navy); font-weight: 700; font-size: 1.02rem; margin: 0; }}
 .panel-sub {{ color: var(--muted); font-size: .81rem; margin: 0 0 6px; }}
-.section-h {{ color: var(--fg); font-weight: 700; font-size: 1.12rem; margin: 18px 0 8px; }}
-[data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: 14px; border-color: var(--border) !important; }}
+.section-h {{ color: var(--au-navy); font-weight: 700; font-size: 1.12rem; margin: 18px 0 8px; }}
+[data-testid="stVerticalBlockBorderWrapper"] {{
+    background: var(--card-bg) !important;
+    border-radius: 14px;
+    border-color: var(--border) !important;
+    box-shadow: 0 1px 4px rgba(15, 39, 68, 0.04);
+}}
 
 .stTabs [data-baseweb="tab-list"] {{ gap: 6px; border-bottom: 1px solid var(--border); overflow-x: auto; }}
 .stTabs [data-baseweb="tab"] {{ height: 44px; padding: 0 16px; font-weight: 600; color: var(--muted); border-radius: 10px 10px 0 0; }}
@@ -203,7 +254,6 @@ section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
     .site-name {{ display: none; }}
     .site-logo img {{ max-width: 170px; max-height: 44px; }}
     .site-nav a {{ padding: 7px 9px; font-size: .78rem; }}
-    .sticky-filters {{ top: 74px; }}
     [data-testid="stAppViewContainer"] {{ flex-direction: column !important; }}
     section[data-testid="stSidebar"] {{
         position: relative !important; top: 0 !important; width: 100% !important; min-width: 100% !important;
@@ -218,7 +268,7 @@ section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
 
 
 # =====================================================================
-# 1. UI / CHART HELPERS (DARK & LIGHT THEME COMPATIBLE)
+# 1. UI / CHART HELPERS (LOCKED LIGHT BRAND PALETTE)
 # =====================================================================
 def _version_tuple(v: str) -> tuple:
     parts = []
@@ -230,7 +280,7 @@ def _version_tuple(v: str) -> tuple:
 
 _NEW_WIDTH_API = _version_tuple(st.__version__) >= (1, 50)
 PLOT_CONFIG = {"responsive": True, "displaylogo": False, "modeBarButtonsToRemove": ["lasso2d", "select2d"]}
-GRID_RGBA = "rgba(128, 128, 128, 0.22)"
+GRID_COLOR = "#E2E8F0"
 
 
 def show_chart(fig: go.Figure, key: str) -> None:
@@ -251,16 +301,16 @@ def style_fig(fig: go.Figure, height: int = 360, legend: bool = True) -> go.Figu
     fig.update_layout(
         height=height,
         margin=dict(l=8, r=8, t=28 if legend else 8, b=8),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="Inter, Segoe UI, sans-serif", size=12.5),
+        paper_bgcolor="#FFFFFF",
+        plot_bgcolor="#FFFFFF",
+        font=dict(family="Inter, Segoe UI, sans-serif", size=12.5, color=AU_NAVY),
         showlegend=legend,
-        legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0, title=None),
-        hoverlabel=dict(font_size=12.5),
+        legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0, title=None, font=dict(color=AU_NAVY)),
+        hoverlabel=dict(bgcolor="#FFFFFF", font_color=AU_NAVY, font_size=12.5, bordercolor=AU_BORDER),
         bargap=0.28,
     )
-    fig.update_xaxes(showgrid=False, linecolor=GRID_RGBA, ticks="outside", tickcolor=GRID_RGBA)
-    fig.update_yaxes(gridcolor=GRID_RGBA, zeroline=False, automargin=True)
+    fig.update_xaxes(showgrid=False, linecolor=AU_BORDER, ticks="outside", tickcolor=AU_BORDER, tickfont=dict(color=AU_NAVY), title_font=dict(color=AU_NAVY))
+    fig.update_yaxes(gridcolor=GRID_COLOR, zeroline=False, automargin=True, tickfont=dict(color=AU_NAVY), title_font=dict(color=AU_NAVY))
     return fig
 
 
@@ -315,6 +365,7 @@ def column_chart(labels, values, key, height=340, highlight_peak=True, color=STD
         go.Bar(
             x=list(labels), y=vals, marker_color=colors,
             text=vals, texttemplate="%{y:.2s}", textposition="outside", cliponaxis=False,
+            textfont=dict(color=AU_NAVY),
             hovertemplate="<b>%{x}</b><br>%{y:,.0f}<extra></extra>",
         )
     )
@@ -329,11 +380,12 @@ def hbar_chart(series: pd.Series, key, color=STD_BLUE, top_n=15):
         go.Bar(
             x=s.values, y=s.index.astype(str), orientation="h", marker_color=color,
             text=s.values, texttemplate="%{x:,.0f}", textposition="outside", cliponaxis=False,
+            textfont=dict(color=AU_NAVY),
             hovertemplate="<b>%{y}</b><br>%{x:,.0f}<extra></extra>",
         )
     )
     style_fig(fig, max(260, 36 * len(s) + 60), legend=False)
-    fig.update_xaxes(range=[0, float(s.max()) * 1.18 if len(s) and s.max() > 0 else 1], showgrid=True, gridcolor=GRID_RGBA)
+    fig.update_xaxes(range=[0, float(s.max()) * 1.18 if len(s) and s.max() > 0 else 1], showgrid=True, gridcolor=GRID_COLOR)
     fig.update_yaxes(showgrid=False)
     show_chart(fig, key)
 
@@ -342,21 +394,21 @@ def donut_chart(labels, values, key, center_text="", colors=None, height=340):
     fig = go.Figure(
         go.Pie(
             labels=list(labels), values=list(values), hole=0.62, sort=False,
-            marker=dict(colors=colors or CAT_COLORS, line=dict(color="rgba(255,255,255,0.65)", width=1.5)),
-            textinfo="percent", textfont=dict(size=12.5, color="white"),
+            marker=dict(colors=colors or CAT_COLORS, line=dict(color="#FFFFFF", width=2)),
+            textinfo="percent", textfont=dict(size=12.5, color="#FFFFFF"),
             hovertemplate="<b>%{label}</b><br>%{value:,.0f} (%{percent})<extra></extra>",
         )
     )
     style_fig(fig, height, legend=True)
     fig.update_layout(
         legend=dict(orientation="h", yanchor="top", y=-0.02, xanchor="center", x=0.5),
-        annotations=[dict(text=center_text, x=0.5, y=0.5, showarrow=False, font=dict(size=16))],
+        annotations=[dict(text=center_text, x=0.5, y=0.5, showarrow=False, font=dict(size=16, color=AU_NAVY))],
     )
     show_chart(fig, key)
 
 
 def _remove_white_background_png(raw_bytes: bytes, threshold: int = 242) -> bytes:
-    """Make near-white background pixels transparent so the logo fits Dark & Light headers."""
+    """Make near-white background pixels transparent so the logo blends cleanly into the header."""
     img = Image.open(BytesIO(raw_bytes)).convert("RGBA")
     pixels = img.getdata()
     new_pixels = [
@@ -418,16 +470,8 @@ def site_header(active: str) -> None:
     )
 
 
-def hero_html(eyebrow: str, title: str, sub: str, admin: bool = False) -> str:
-    cls = "hero admin" if admin else "hero"
-    return (
-        f'<div class="{cls}"><div class="eyebrow">{eyebrow}</div>'
-        f'<div class="title">{title}</div><p class="sub">{sub}</p></div>'
-    )
-
-
 def render_sticky_filter_bar(active_items: list[tuple[str, list[str]]]) -> None:
-    """Sticky bar directly under the header showing ONLY actively selected filters."""
+    """Sticky bar at the top showing ONLY when one or more filters are actively selected."""
     chips = []
     for label, vals in active_items:
         if vals:
@@ -943,11 +987,6 @@ def dashboard_page():
     site_header("dashboard")
     data = get_data()
     if not data:
-        st.markdown(
-            hero_html("Alliance University", "Central Library Usage Statistics",
-                      "Footfall, circulation, e-resource usage and membership at a glance."),
-            unsafe_allow_html=True,
-        )
         st.info("The dashboard is being updated. Please check back shortly.")
         st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
         return
@@ -994,13 +1033,7 @@ def dashboard_page():
     st.sidebar.caption(f"Last updated: {last_updated_text()}")
     st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
 
-    st.markdown(
-        hero_html("Alliance University", "Central Library Usage Statistics",
-                  "Footfall, circulation, e-resource usage and membership at a glance."),
-        unsafe_allow_html=True,
-    )
-
-    # Sticky filter strip: ONLY actively selected filter values
+    # Sticky active filter bar at top: ONLY shown when filters are selected
     active_filters = [
         (cycle_name, selected_years),
         ("Quarter", selected_quarters),
@@ -1105,6 +1138,7 @@ def dashboard_page():
                                 text=yoy_text,
                                 textposition="outside",
                                 cliponaxis=False,
+                                textfont=dict(color=AU_NAVY),
                                 hovertemplate="<b>%{x}</b><br>" + metric + ": %{y:,.0f}<extra></extra>",
                             )
                         )
@@ -1195,9 +1229,9 @@ def dashboard_page():
                 fig = go.Figure(
                     go.Heatmap(
                         z=heat.values, x=heat.columns, y=heat.index,
-                        colorscale=[[0, "rgba(31,119,180,0.08)"], [0.5, STD_BLUE], [1, AU_NAVY]], xgap=3, ygap=3,
+                        colorscale=[[0, "#EEF4FA"], [0.5, STD_BLUE], [1, AU_NAVY]], xgap=3, ygap=3,
                         hovertemplate="%{y}, %{x}<br>%{z:,.0f} visits<extra></extra>",
-                        colorbar=dict(title="Visits", thickness=12),
+                        colorbar=dict(title="Visits", thickness=12, tickfont=dict(color=AU_NAVY), title_font=dict(color=AU_NAVY)),
                     )
                 )
                 style_fig(fig, 320, legend=False)
@@ -1253,7 +1287,7 @@ def dashboard_page():
                                     hovertemplate=f"<b>%{{y}}</b><br>{c}: %{{x:,.0f}}<extra></extra>")
                     style_fig(fig, max(300, 36 * len(s_plot) + 80))
                     fig.update_layout(barmode="stack", bargap=0.25)
-                    fig.update_xaxes(showgrid=True, gridcolor=GRID_RGBA)
+                    fig.update_xaxes(showgrid=True, gridcolor=GRID_COLOR)
                     fig.update_yaxes(showgrid=False)
                     show_chart(fig, "tr_school")
 
@@ -1321,9 +1355,10 @@ def dashboard_page():
                     fig.add_bar(y=sub["Usage_Type"].astype(str), x=sub["Total_Usage"], orientation="h", name=catg,
                                 marker_color=ONLINE_PHYSICAL.get(catg, STD_SLATE),
                                 text=sub["Total_Usage"], texttemplate="%{x:,.0f}", textposition="outside", cliponaxis=False,
+                                textfont=dict(color=AU_NAVY),
                                 hovertemplate="<b>%{y}</b><br>%{x:,.0f}<extra></extra>")
                 style_fig(fig, max(300, 36 * len(top) + 80))
-                fig.update_xaxes(showgrid=True, gridcolor=GRID_RGBA, range=[0, float(top["Total_Usage"].max()) * 1.18])
+                fig.update_xaxes(showgrid=True, gridcolor=GRID_COLOR, range=[0, float(top["Total_Usage"].max()) * 1.18])
                 fig.update_yaxes(showgrid=False, categoryorder="array", categoryarray=top["Usage_Type"].astype(str).tolist())
                 show_chart(fig, "us_services")
 
@@ -1368,13 +1403,15 @@ def dashboard_page():
                     fig = go.Figure()
                     fig.add_bar(y=sp["School_Name"].astype(str), x=sp["Membership %"], name="Membership %", orientation="h",
                                 marker_color=STD_BLUE, text=sp["Membership %"], texttemplate="%{x:.1f}%", textposition="outside",
-                                cliponaxis=False, hovertemplate="<b>%{y}</b><br>Membership: %{x:.1f}%<extra></extra>")
+                                cliponaxis=False, textfont=dict(color=AU_NAVY),
+                                hovertemplate="<b>%{y}</b><br>Membership: %{x:.1f}%<extra></extra>")
                     fig.add_bar(y=sp["School_Name"].astype(str), x=sp["Face Reg %"], name="Face Reg %", orientation="h",
                                 marker_color=STD_TEAL, text=sp["Face Reg %"], texttemplate="%{x:.1f}%", textposition="outside",
-                                cliponaxis=False, hovertemplate="<b>%{y}</b><br>Face reg: %{x:.1f}%<extra></extra>")
+                                cliponaxis=False, textfont=dict(color=AU_NAVY),
+                                hovertemplate="<b>%{y}</b><br>Face reg: %{x:.1f}%<extra></extra>")
                     style_fig(fig, max(360, 52 * len(sp) + 80))
                     fig.update_layout(barmode="group", bargap=0.3, bargroupgap=0.05)
-                    fig.update_xaxes(range=[0, 118], showgrid=True, gridcolor=GRID_RGBA, ticksuffix="%")
+                    fig.update_xaxes(range=[0, 118], showgrid=True, gridcolor=GRID_COLOR, ticksuffix="%")
                     fig.update_yaxes(showgrid=False)
                     show_chart(fig, "st_school_rates")
 
@@ -1400,15 +1437,10 @@ def dashboard_page():
 def admin_login_view():
     sidebar_title("Administration", admin=True)
     st.sidebar.page_link(DASH_PAGE, label="← Back to public dashboard")
-    st.markdown(
-        hero_html("Restricted area", "Administrator sign-in",
-                  "Upload data, manage files and download NAAC / annual reports.", admin=True),
-        unsafe_allow_html=True,
-    )
     _, mid, _ = st.columns([1, 1.3, 1])
     with mid:
         with st.container(border=True):
-            panel_header("Sign in", "Enter the administrator password to continue.")
+            panel_header("Administrator sign-in", "Enter the administrator password to continue.")
             with st.form("admin_login"):
                 pwd = st.text_input("Admin password", type="password")
                 ok = st.form_submit_button("Sign in", type="primary", **STRETCH)
@@ -1467,15 +1499,6 @@ def admin_page():
         files = file_infos()
     except Exception:
         files = []
-
-    st.markdown(
-        hero_html("Administrator", "Library Data Console",
-                  ("Data is read from your Google Drive folder — check health and export aggregated reports."
-                   if DATA_SOURCE == "gdrive" else
-                   "Upload annual workbooks, check data health and export aggregated reports."),
-                  admin=True),
-        unsafe_allow_html=True,
-    )
 
     total_records = sum(len(data[k]) for k in DATASETS) if data else 0
     periods = set()
