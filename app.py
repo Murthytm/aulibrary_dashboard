@@ -1113,12 +1113,18 @@ if "is_admin" not in st.session_state:
 
 
 def get_admin_password() -> str:
+    """Reads `admin_password` from Secrets (top level, or inside a section by mistake) or ADMIN_PASSWORD."""
     try:
         if "admin_password" in st.secrets:
-            return str(st.secrets["admin_password"])
+            return str(st.secrets["admin_password"]).strip()
+        # In TOML, a line written below [gcp_service_account] belongs to that section
+        for key in st.secrets:
+            section = st.secrets[key]
+            if hasattr(section, "keys") and "admin_password" in section:
+                return str(section["admin_password"]).strip()
     except Exception:
         pass
-    return os.environ.get("ADMIN_PASSWORD", "")
+    return os.environ.get("ADMIN_PASSWORD", "").strip()
 
 
 # =====================================================================
@@ -1581,14 +1587,16 @@ def admin_login_view():
                 ok = st.form_submit_button("Sign in", type="primary", **STRETCH)
             if ok:
                 expected = get_admin_password()
-                if pwd and expected and hmac.compare_digest(pwd.encode(), expected.encode()):
+                if pwd and expected and hmac.compare_digest(pwd.strip().encode(), expected.encode()):
                     st.session_state["is_admin"] = True
                     st.rerun()
                 else:
                     time.sleep(1)
-                    st.error("Incorrect password.")
+                    st.error("Incorrect password." if expected else "Sign-in is not set up yet. See the message below.")
             if not get_admin_password():
-                st.warning("No admin password is configured. Set `admin_password` in Secrets or the ADMIN_PASSWORD environment variable.")
+                st.warning("No admin password is configured. Add this as the FIRST line of `.streamlit/secrets.toml` "
+                           "(or of the Secrets box on Streamlit Cloud), then restart the app:\n\n"
+                           '`admin_password = "choose-your-password"`')
 
 
 def files_table(files: list, data) -> None:
