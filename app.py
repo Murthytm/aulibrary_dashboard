@@ -144,9 +144,9 @@ section[data-testid="stSidebar"] > div {{ width: 100% !important; }}
     padding:2px 10px; font-size:.68rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; margin-top:6px;
 }}
 
-/* ---------- Applied filters box above filter controls in sidebar ---------- */
+/* ---------- Applied filters box above the filter panel ---------- */
 .applied-box {{
-    margin: 10px 0 12px;
+    margin: 0 0 14px;
     padding: 10px 12px;
     border-radius: 10px;
     background: rgba(128, 128, 128, 0.08);
@@ -462,7 +462,7 @@ def site_header(active: str) -> None:
 
 
 def render_sidebar_applied_filters(active_items: list[tuple[str, list[str]]]) -> None:
-    """Renders an Applied filters summary box above the filter controls in the sidebar."""
+    """Renders Applied filters at the very top of the sidebar above the filter panel."""
     chips = []
     for label, vals in active_items:
         if vals:
@@ -1002,16 +1002,15 @@ def dashboard_page():
     us_df = add_cycle_columns(data["total_usage"]) if not data["total_usage"].empty else pd.DataFrame()
     st_df = data["students"].copy()
 
-    sidebar_title("Filters")
-    cycle = st.sidebar.selectbox("Year type", list(CYCLES))
+    # Determine active filters first so "Applied filters" sits at the very top above the filter panel
+    cycle = st.session_state.get("f_year_type", list(CYCLES)[0])
+    if cycle not in CYCLES:
+        cycle = list(CYCLES)[0]
     cycle_col = CYCLES[cycle][0]
     cycle_name = cycle.split(" (")[0]
 
     available_years = sorted(set().union(*[set(d[cycle_col]) for d in (ff_df, tr_df, us_df) if not d.empty]))
     quarters = quarter_map(cycle)
-    month_options_all = [m for ms in quarters.values() for m in ms]
-
-    # Collect currently selected filter values from session_state so "Applied filters" appears above the panel
     cur_years = [y for y in st.session_state.get(f"f_year_{cycle_col}", []) if y in available_years]
     cur_quarters = [q for q in st.session_state.get(f"f_quarter_{cycle_col}", []) if q in quarters]
     allowed_months = [m for q, ms in quarters.items() if not cur_quarters or q in cur_quarters for m in ms]
@@ -1025,7 +1024,7 @@ def dashboard_page():
         if options:
             picks_preview[column] = [v for v in st.session_state.get(key, []) if v in options]
 
-    active_filters = [
+    active_filters_list = [
         (cycle_name, cur_years),
         ("Quarter", cur_quarters),
         ("Month", cur_months),
@@ -1033,9 +1032,17 @@ def dashboard_page():
         ("Patron", picks_preview.get("Patron_Category", [])),
         ("Gender", picks_preview.get("Gender", [])),
     ]
-    render_sidebar_applied_filters(active_filters)
+    render_sidebar_applied_filters(active_filters_list)
 
+    sidebar_title("Filters")
+    cycle = st.sidebar.selectbox("Year type", list(CYCLES), key="f_year_type")
+    cycle_col = CYCLES[cycle][0]
+    cycle_name = cycle.split(" (")[0]
+
+    available_years = sorted(set().union(*[set(d[cycle_col]) for d in (ff_df, tr_df, us_df) if not d.empty]))
     selected_years = st.sidebar.multiselect(cycle_name, available_years, placeholder="All years", key=f"f_year_{cycle_col}")
+
+    quarters = quarter_map(cycle)
     selected_quarters = st.sidebar.multiselect("Quarter", list(quarters), placeholder="All quarters", key=f"f_quarter_{cycle_col}")
     month_options = [m for q, ms in quarters.items() if not selected_quarters or q in selected_quarters for m in ms]
     month_key = f"f_month_{cycle_col}"
