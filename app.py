@@ -1,7 +1,7 @@
 """
 Alliance University Central Library — Usage Statistics Dashboard
 Brand design aligned with alliance.edu.in, transparent header logo,
-sticky top navigation bar, flush left filter panel with Applied filters at top,
+sticky top navigation bar, flush left filter panel, sticky Applied filters bar,
 chart-only public dashboard, native Light/Dark theme support,
 and recursive Google Drive sync.
 
@@ -173,44 +173,6 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
     display:inline-block; background: rgba(212,155,39,.18); color: {AU_GOLD};
     border: 1px solid {AU_GOLD}; border-radius:999px;
     padding:2px 10px; font-size:.68rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; margin-top:6px;
-}}
-
-/* ---------- Applied filters box at top of filter panel ---------- */
-.applied-box {{
-    margin: 0 0 12px;
-    padding: 9px 11px;
-    border-radius: 10px;
-    background: rgba(128, 128, 128, 0.08);
-    border: 1px solid rgba(128, 128, 128, 0.25);
-    border-left: 4px solid {AU_MAROON};
-}}
-.applied-title {{
-    font-size: .72rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: .07em;
-    opacity: 0.78;
-    margin-bottom: 6px;
-}}
-.applied-chips {{
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}}
-.applied-chip {{
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 9px;
-    border-radius: 999px;
-    font-size: .76rem;
-    font-weight: 500;
-    background-color: var(--background-color);
-    border: 1px solid rgba(128, 128, 128, 0.28);
-}}
-.applied-chip b {{
-    color: {AU_MAROON};
-    font-weight: 700;
 }}
 
 /* ---------- Sticky active-filter strip directly under header ---------- */
@@ -493,21 +455,6 @@ def site_header(active: str) -> None:
     )
 
 
-def render_sidebar_applied_filters(slot, active_items: list[tuple[str, list[str]]]) -> None:
-    """Renders Applied filters at the very top of the sidebar above the filter panel."""
-    chips = []
-    for label, vals in active_items:
-        if vals:
-            joined = html.escape(", ".join(str(v) for v in vals))
-            chips.append(f'<span class="applied-chip"><b>{html.escape(label)}:</b> {joined}</span>')
-    if chips:
-        slot.markdown(
-            f'<div class="applied-box"><div class="applied-title">Applied filters</div>'
-            f'<div class="applied-chips">{"".join(chips)}</div></div>',
-            unsafe_allow_html=True,
-        )
-
-
 def render_sticky_filter_bar(slot, active_items: list[tuple[str, list[str]]]) -> None:
     """Sticky bar at top showing ONLY when one or more filters are actively selected."""
     chips = []
@@ -517,7 +464,7 @@ def render_sticky_filter_bar(slot, active_items: list[tuple[str, list[str]]]) ->
             chips.append(f'<span class="sf-chip"><b>{html.escape(label)}:</b> {joined}</span>')
     if chips:
         slot.markdown(
-            f'<div class="sticky-filters"><span class="sf-label">Active filters</span>{"".join(chips)}</div>',
+            f'<div class="sticky-filters"><span class="sf-label">Applied filters</span>{"".join(chips)}</div>',
             unsafe_allow_html=True,
         )
 
@@ -1057,8 +1004,6 @@ def dashboard_page():
     us_df = add_cycle_columns(data["total_usage"]) if not data["total_usage"].empty else pd.DataFrame()
     st_df = data["students"].copy()
 
-    # Reserved slots keep the filter sections in a fixed position, so they do not reset or jump
-    applied_slot = st.sidebar.empty()
     sidebar_title("Filters")
     st.sidebar.caption("Nothing ticked means all.")
 
@@ -1106,7 +1051,6 @@ def dashboard_page():
         ("Patron", picks.get("Patron_Category", [])),
         ("Gender", picks.get("Gender", [])),
     ]
-    render_sidebar_applied_filters(applied_slot, active_filters)
     render_sticky_filter_bar(st.empty(), active_filters)
 
     kpi_row(
