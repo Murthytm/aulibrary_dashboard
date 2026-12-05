@@ -1655,7 +1655,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store(version: int = 11) -> dict:  # bump version when schema shape changes
+def _store(version: int = 12) -> dict:  # bump version when schema shape changes
     """One copy of the prepared data, shared by every visitor. Treat the tables as read-only."""
     return {"lock": threading.Lock(), "data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None, "busy": False}
@@ -1805,6 +1805,8 @@ def build_summary_workbook(data, cycle_col: str, periods: list) -> bytes:
                 keys_ = ["School_Name", "Program_Group"]
                 summarise_students(stu.fillna({c: "Not specified" for c in keys_}), keys_).sort_values(keys_).to_excel(
                     writer, index=False, sheet_name="Student_Program_Group")
+                summarise_students(stu.fillna({"Program_Group": "Not specified"}), "Program_Group").to_excel(
+                    writer, index=False, sheet_name="Student_Program_Group_Summary")
             if "Degree" in stu.columns:
                 summarise_students(stu.fillna({"Degree": "Not specified"}), "Degree").to_excel(
                     writer, index=False, sheet_name="Student_Degree_Summary")
@@ -2343,8 +2345,9 @@ def dashboard_page():
             student_year_matrix(st_df)
             group_col, group_label = program_column(st_df)
             if group_col:
+                student_breakdown_chart(st_df, group_col, group_label, "st_program_group")
                 student_breakdown_chart(with_school(st_df, group_col), "_With_School",
-                                        f"School and {group_label.lower()}", "st_program_group")
+                                        f"School and {group_label.lower()}", "st_school_program_group")
             else:
                 st.info("No program group details found in the student sheet.")
             student_breakdown_chart(st_df, "School_Name", "School", "st_school_all")
