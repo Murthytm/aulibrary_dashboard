@@ -867,7 +867,9 @@ def classify_and_parse(uploaded_files) -> dict:
                 df["Total_Usage"] = pd.to_numeric(df["Total_Usage"], errors="coerce").fillna(0)
                 usage_list.append(df)
 
-            elif {"School_Name", "Membership Status", "Face Registration Status"}.issubset(cols):
+            elif {"Membership Status", "Face Registration Status"}.issubset(cols) and cols & {"School_Name", "Program_Group"}:
+                if "School_Name" not in df.columns:
+                    df["School_Name"] = "Not specified"
                 student_list.append(add_batch_year(df))
 
             elif cols in ({"Library_no"}, {"Face Registration"}):
@@ -1138,7 +1140,7 @@ def with_school(df: pd.DataFrame, col: str, sep: str = " — ") -> pd.DataFrame:
     """Add '_With_School': the program (group) together with the school it belongs to."""
     name = df[col].fillna("Not specified").astype(str)
     school = df["School_Name"].fillna("Not specified").astype(str)
-    return df.assign(_With_School=school + sep + name)
+    return df.assign(_With_School=(school + sep + name).where(school != "Not specified", name))
 
 
 def student_year_matrix(df: pd.DataFrame) -> None:
@@ -1647,7 +1649,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store(version: int = 8) -> dict:  # raise the number when the loaded data changes shape
+def _store(version: int = 9) -> dict:  # raise the number when the loaded data changes shape
     """One copy of the prepared data, shared by every visitor. Treat the tables as read-only."""
     return {"lock": threading.Lock(), "data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None, "busy": False}
