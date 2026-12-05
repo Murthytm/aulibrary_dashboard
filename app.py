@@ -658,7 +658,6 @@ COLUMN_ALIASES = {
     "Patron_Category": ("patroncategory", "patrontype", "patroncategorytype"),
     "Gender": ("gender", "sex"),
     "Program_Group": ("programgroup", "programmegroup", "progamgroup", "programgrp", "coursegroup"),
-    "Program": ("program", "programme", "programname", "programmename", "course", "coursename"),
 }
 
 
@@ -692,11 +691,11 @@ MEMBERSHIP_MEASURES = {"student": "Total_Students", "member": "Members", "face":
 
 def _is_program_group_header(label: str) -> bool:
     key = re.sub(r"[^a-z]", "", label.lower())
-    return key in COLUMN_ALIASES["Program_Group"] or key in COLUMN_ALIASES["Program"]
+    return key in COLUMN_ALIASES["Program_Group"]
 
 
 def parse_membership_sheet(raw: pd.DataFrame):
-    """Read the 'Data_Entry' layout: School | Program Group (or Program) | Level, then one block of year columns each for
+    """Read the 'Data_Entry' layout: School | Program_Group | Level, then one block of year columns each for
     Students (ERP), Library Members (Koha) and Face Registered. Returns None for any other sheet."""
     if raw.shape[1] < 4:
         return None
@@ -735,8 +734,8 @@ def parse_membership_sheet(raw: pd.DataFrame):
     return pd.DataFrame(records) if records else None
 
 
-def program_level(program: str) -> str:
-    p = re.sub(r"[^a-z]", "", program.lower())
+def program_level(program_group: str) -> str:
+    p = re.sub(r"[^a-z]", "", program_group.lower())
     if p.startswith("phd"):
         return "Ph.D."
     if p.startswith("m"):
@@ -753,7 +752,7 @@ def tidy_school(name: str) -> str:
 
 
 def parse_register_sheet(raw: pd.DataFrame):
-    """Read the 'Library Memberships Details' register: Program Group (or Program) in column A (or B) under school headings,
+    """Read the 'Library Memberships Details' register using Program_Group under school headings,
     a 'Membership as per Koha' block and a 'Students per ERP' block, each with one column per year.
     A 'Face Registration' block is read too if one is added. Returns None for any other sheet."""
     if raw.shape[1] < 3:
@@ -768,7 +767,6 @@ def parse_register_sheet(raw: pd.DataFrame):
     if head is None:
         return None
 
-    # Check if there is a dedicated Program Group column alongside Program
     col_headers = [re.sub(r"[^a-z]", "", text(raw.iat[head, j]).lower()) for j in range(min(4, raw.shape[1]))]
     pg_col = next((j for j, h in enumerate(col_headers) if h in COLUMN_ALIASES["Program_Group"]), 0)
     data_start_col = max(1, pg_col + 1)
@@ -832,7 +830,6 @@ def classify_and_parse(uploaded_files) -> dict:
             unrecognized.append(f"{fname} -> (unreadable file)")
             continue
 
-        # A membership workbook: read its data entry sheet only; its other sheets are calculated views.
         found = False
         for sheet in xl.sheet_names:
             raw_sheet = xl.parse(sheet, header=None)
@@ -1029,7 +1026,7 @@ def add_batch_year(df: pd.DataFrame) -> pd.DataFrame:
         column = next((c for c, v in names.items() if "batch" in v), None)
     if column is not None:
         df["Batch_Year"] = df[column].map(parse_batch_year)
-    else:  # one sheet per year, e.g. a sheet named "2023" or "Batch 2023-27"
+    else:
         sheet = df["_Source_Sheet"].iloc[0] if "_Source_Sheet" in df.columns and len(df) else ""
         df["Batch_Year"] = parse_batch_year(sheet)
     return df
@@ -1053,7 +1050,7 @@ def normalise_student_columns(df: pd.DataFrame) -> pd.DataFrame:
         if match is not None:
             found[match] = target
     if not {"Membership Status", "Face Registration Status"}.issubset(found.values()):
-        return df  # not a student membership sheet
+        return df
     df = df.rename(columns=found)
     for col, positive in [("Membership Status", "Member"), ("Face Registration Status", "Registered")]:
         v = df[col].fillna("").astype(str).str.strip()
@@ -1117,8 +1114,8 @@ def student_breakdown_chart(df: pd.DataFrame, by: str, title: str, key: str) -> 
         if by not in df.columns or (df[by] == "Not specified").all():
             st.info(f"No {title.lower()} details found in the student sheet.")
             return
-        g = summarise_students(df, by)  # largest first
-        if by == "_With_School":  # keep each school's groups together
+        g = summarise_students(df, by)
+        if by == "_With_School":
             g = g.sort_values(by)
         count_bars(g, by, key)
 
@@ -1141,10 +1138,9 @@ def count_bars(g: pd.DataFrame, by: str, key: str, has_face: bool = True) -> Non
 
 
 def program_column(df: pd.DataFrame) -> tuple:
-    """Prefer the 'Program Group' column; fall back to 'Program' only if the sheet has no groups."""
-    for col, label in [("Program_Group", "Program group"), ("Program", "Program")]:
-        if col in df.columns and (df[col].fillna("Not specified") != "Not specified").any():
-            return col, label
+    """Use 'Program_Group' (from programGroup) instead of 'Program'."""
+    if "Program_Group" in df.columns and (df["Program_Group"].fillna("Not specified") != "Not specified").any():
+        return "Program_Group", "Program group"
     return None, "Program group"
 
 
@@ -1173,8 +1169,6 @@ def student_year_matrix(df: pd.DataFrame) -> None:
         data = df.assign(**{row_col: df[row_col].fillna("Not specified")})
         if row_col == group_col:
             data, row_col = with_school(data, row_col), "_With_School"
-            if group_col == "Program":
-                st.caption("The student sheet has no 'Program Group' column, so programs are shown instead.")
         g = summarise_students(data, [row_col, "Batch_Year"])
         table = g.pivot_table(index=row_col, columns="Batch_Year", values=value, aggfunc="sum", fill_value=0)
         if row_col == "_With_School":
@@ -1661,7 +1655,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store(version: int = 10) -> dict:  # bump version when schema shape changes
+def _store(version: int = 11) -> dict:  # bump version when schema shape changes
     """One copy of the prepared data, shared by every visitor. Treat the tables as read-only."""
     return {"lock": threading.Lock(), "data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None, "busy": False}
@@ -1811,11 +1805,10 @@ def build_summary_workbook(data, cycle_col: str, periods: list) -> bytes:
                 keys_ = ["School_Name", "Program_Group"]
                 summarise_students(stu.fillna({c: "Not specified" for c in keys_}), keys_).sort_values(keys_).to_excel(
                     writer, index=False, sheet_name="Student_Program_Group")
-            for col, sheet_name in [("Program", "Student_Program_Summary"), ("Degree", "Student_Degree_Summary")]:
-                if col in stu.columns:
-                    summarise_students(stu.fillna({col: "Not specified"}), col).to_excel(
-                        writer, index=False, sheet_name=sheet_name)
-            detail = [c for c in ["Batch_Year", "School_Name", "Program_Group", "Program", "Degree", "Gender"] if c in stu.columns]
+            if "Degree" in stu.columns:
+                summarise_students(stu.fillna({"Degree": "Not specified"}), "Degree").to_excel(
+                    writer, index=False, sheet_name="Student_Degree_Summary")
+            detail = [c for c in ["Batch_Year", "School_Name", "Program_Group", "Degree", "Gender"] if c in stu.columns]
             summarise_students(stu.fillna({c: "Not specified" for c in detail}), detail).sort_values(detail).to_excel(
                 writer, index=False, sheet_name="Student_Detailed_Summary")
             if "Gender" in stu.columns:
@@ -1888,8 +1881,7 @@ def dashboard_page():
     for column, label, group in [("School_Name", "School / Institute", "school"),
                                  ("Patron_Category", "Patron type", "patron"),
                                  ("Gender", "Gender", "gender"),
-                                 ("Program_Group", "Program group", "program_group"),
-                                 ("Program", "Program", "program")]:
+                                 ("Program_Group", "Program group", "program_group")]:
         options = data["options"][column]
         if not options:
             continue
@@ -1930,7 +1922,6 @@ def dashboard_page():
         ("Patron", picks.get("Patron_Category", [])),
         ("Gender", picks.get("Gender", [])),
         ("Program group", picks.get("Program_Group", [])),
-        ("Program", picks.get("Program", [])),
         ("Student year", selected_batches),
         ("Level", selected_levels),
     ]
@@ -2353,7 +2344,7 @@ def dashboard_page():
             group_col, group_label = program_column(st_df)
             if group_col:
                 student_breakdown_chart(with_school(st_df, group_col), "_With_School",
-                                        f"School and {group_label.lower()}", "st_program")
+                                        f"School and {group_label.lower()}", "st_program_group")
             else:
                 st.info("No program group details found in the student sheet.")
             student_breakdown_chart(st_df, "School_Name", "School", "st_school_all")
