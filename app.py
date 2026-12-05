@@ -1629,7 +1629,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store(version: int = 15) -> dict:
+def _store(version: int = 16) -> dict:
     return {"data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None}
 
@@ -2438,7 +2438,6 @@ def admin_page():
                     panel_header("Google Drive connection", "Reads Excel files from Drive folder and subfolders")
                     st.markdown(
                         f"- **Status:** {'Connected' if ok else 'Problem — see error above'}\n"
-                        f"- **Folder ID:** `{GDRIVE_FOLDER_ID}`\n"
                         f"- **Service account:** `{drive_service_email()}`\n"
                         f"- **Auto-refresh:** every {DRIVE_TTL // 60} min"
                     )
