@@ -1447,7 +1447,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store() -> dict:
+def _store(version: int = 6) -> dict:  # raise the number when the loaded data changes shape
     """One copy of the prepared data, shared by every visitor. Treat the tables as read-only."""
     return {"lock": threading.Lock(), "data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None, "busy": False}
