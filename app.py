@@ -73,9 +73,10 @@ st.markdown(
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&display=swap');
 
-html, body, [class*="css"], .stMarkdown, button, input, select, textarea, label {{
+/* Jost on every element, including menus, pop-ups and chart text. Icon fonts are left alone. */
+html, body,
+body *:not([data-testid="stIconMaterial"]):not([class*="material-symbols"]):not([class*="material-icons"]) {{
     font-family: 'Jost', sans-serif !important;
-    overflow: visible !important;
 }}
 .block-container, [data-testid="stMainBlockContainer"] {{
     padding: 0.65rem {PAGE_PAD} 2.5rem !important;
@@ -142,10 +143,16 @@ html, body, [class*="css"], .stMarkdown, button, input, select, textarea, label 
     color: #ffffff !important;
 }}
 
+/* The app area starts under the header; only the main column scrolls. */
 [data-testid="stAppViewContainer"] {{
-    padding-top: {HEADER_H}px !important;
-    margin-top: 0 !important;
-    overflow: visible !important;
+    position: fixed !important;
+    top: {HEADER_H}px !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: hidden !important;
 }}
 
 /* ---------- Fixed left filter panel flush against header (zero gap) ---------- */
@@ -255,28 +262,29 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 .stTabs [data-baseweb="tab"] {{ height: 44px; padding: 0 16px; font-weight: 600; border-radius: 10px 10px 0 0; }}
 .stTabs [aria-selected="true"] {{ color: {AU_MAROON} !important; border-bottom-color: {AU_MAROON} !important; }}
 
-/* ---------- Footer: copyright statement only ---------- */
+/* ---------- Page scrolling; the footer sits at the very end of the page ---------- */
 [data-testid="stMain"] {{
-    margin-left: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
     width: 100% !important;
-    overflow: visible !important;
-    height: auto !important;
-    padding-bottom: 2.5rem !important;
+    height: calc(100vh - {HEADER_H}px) !important;
+    height: calc(100dvh - {HEADER_H}px) !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
 }}
 .block-container, [data-testid="stMainBlockContainer"] {{
     padding-left: calc({SIDEBAR_W}px + {PAGE_PAD}) !important;
-    padding-bottom: 2.5rem !important;
-    min-height: auto !important;
+    padding-bottom: 0 !important;
+    box-sizing: border-box !important;
+    min-height: 100% !important;
     height: auto !important;
+    flex: 0 0 auto !important;
     display: flex;
     flex-direction: column;
-    overflow: visible !important;
 }}
-[data-testid="stMainBlockContainer"] > div {{ flex: 1 0 auto; overflow: visible !important; }}
+[data-testid="stMainBlockContainer"] > div {{ flex: 1 0 auto; }}
 [data-testid="stElementContainer"]:has(.site-footer), .element-container:has(.site-footer) {{
     margin-top: auto;
-    overflow: visible !important;
-    height: auto !important;
 }}
 .site-footer {{
     position: relative !important;
@@ -309,9 +317,9 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
     .site-name, .site-center {{ display: none; }}
     .site-logo img {{ max-width: 170px; max-height: 44px; }}
     .site-nav a {{ padding: 7px 9px; font-size: .78rem; }}
-    [data-testid="stAppViewContainer"] {{ flex-direction: column !important; }}
-    [data-testid="stMain"] {{ margin-left: 0 !important; width: 100% !important; padding-bottom: 2.5rem !important; }}
-    .block-container, [data-testid="stMainBlockContainer"] {{ padding-left: {PAGE_PAD} !important; padding-bottom: 2.5rem !important; min-height: 0; }}
+    [data-testid="stAppViewContainer"] {{ flex-direction: column !important; overflow-y: auto !important; }}
+    [data-testid="stMain"] {{ height: auto !important; flex: 0 0 auto !important; overflow: visible !important; }}
+    .block-container, [data-testid="stMainBlockContainer"] {{ padding-left: {PAGE_PAD} !important; min-height: 0 !important; }}
     .site-footer {{ margin-left: calc(-1 * {PAGE_PAD}); }}
     [data-testid="stSidebarUserContent"] {{ padding-bottom: 1.5rem !important; }}
     section[data-testid="stSidebar"] {{
