@@ -507,24 +507,32 @@ def hbar_chart(series: pd.Series, key, color=STD_BLUE, top_n=15):
 
 
 def donut_chart(labels, values, key, center_text="", colors=None, height=340):
+    """Donut with every value listed in the legend below, so small slices are never lost."""
+    names = [str(x) for x in labels]
     values = list(values)
     total = sum(values) or 1
+    shares = [v / total * 100 for v in values]
+    if labels_on():
+        legend_names = [f"{nm}: {v:,.0f} ({p:.1f}%)" for nm, v, p in zip(names, values, shares)]
+    else:
+        legend_names = names
+    # Only slices with enough room carry a label on the ring; the legend covers all of them.
+    on_slice = [f"{p:.1f}%" if labels_on() and p >= 5 else "" for p in shares]
     fig = go.Figure(
         go.Pie(
-            labels=list(labels), values=values, hole=0.62, sort=False,
+            labels=legend_names, values=values, hole=0.62, sort=False, customdata=names,
             marker=dict(colors=colors or CAT_COLORS, line=dict(color="rgba(255,255,255,0.65)", width=1.5)),
-            textinfo="text" if labels_on() else "none",
-            text=[f"{v:,.0f} ({v / total * 100:.1f}%)" if v else "" for v in values],
-            textposition="auto", automargin=True,
-            insidetextfont=dict(size=LABEL_SIZE, color="white"), outsidetextfont=dict(size=LABEL_SIZE),
-            insidetextorientation="horizontal",
-            hovertemplate="<b>%{label}</b><br>%{value:,.0f} (%{percent})<extra></extra>",
+            text=on_slice, textinfo="text", textposition="inside", insidetextorientation="horizontal",
+            insidetextfont=dict(size=LABEL_SIZE, color="white"),
+            hovertemplate="<b>%{customdata}</b><br>%{value:,.0f} (%{percent})<extra></extra>",
         )
     )
-    style_fig(fig, height, legend=True)
+    legend_h = 24 * len(names) + 20
+    ring_h = max(height - 60, legend_h)  # ring area at least as tall as the legend, so it never needs scrolling
+    style_fig(fig, ring_h + legend_h + 20, legend=True)
     fig.update_layout(
-        margin=dict(l=40, r=40, t=30, b=10),
-        legend=dict(orientation="h", yanchor="top", y=-0.02, xanchor="center", x=0.5),
+        margin=dict(l=10, r=10, t=10, b=legend_h + 10),
+        legend=dict(orientation="v", yanchor="top", y=-0.03, xanchor="center", x=0.5),
         annotations=[dict(text=center_text, x=0.5, y=0.5, showarrow=False, font=dict(size=16))],
     )
     show_chart(fig, key)
