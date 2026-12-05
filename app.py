@@ -658,6 +658,7 @@ COLUMN_ALIASES = {
     "School_Name": ("schoolname", "school", "schoolinstitute", "institute", "institutename"),
     "Patron_Category": ("patroncategory", "patrontype", "patroncategorytype"),
     "Gender": ("gender", "sex"),
+    "Program_Group": ("programgroup", "programmegroup", "progamgroup", "programgrp", "coursegroup"),
     "Program": ("program", "programme", "programname", "programmename", "course", "coursename"),
 }
 
@@ -1102,7 +1103,10 @@ def student_breakdown_chart(df: pd.DataFrame, by: str, title: str, key: str) -> 
         if by not in df.columns or (df[by] == "Not specified").all():
             st.info(f"No {title.lower()} details found in the student sheet.")
             return
-        count_bars(summarise_students(df, by), by, key)
+        g = summarise_students(df, by)  # largest first
+        if by == "_With_School":  # keep each school's groups together
+            g = g.sort_values(by)
+        count_bars(g, by, key)
 
 
 def count_bars(g: pd.DataFrame, by: str, key: str, has_face: bool = True) -> None:
@@ -1122,11 +1126,27 @@ def count_bars(g: pd.DataFrame, by: str, key: str, has_face: bool = True) -> Non
     show_chart(fig, key)
 
 
+def program_column(df: pd.DataFrame) -> tuple:
+    """Prefer the 'Program Group' column; fall back to 'Program' only if the sheet has no groups."""
+    for col, label in [("Program_Group", "Program group"), ("Program", "Program")]:
+        if col in df.columns and (df[col].fillna("Not specified") != "Not specified").any():
+            return col, label
+    return None, "Program group"
+
+
+def with_school(df: pd.DataFrame, col: str, sep: str = " — ") -> pd.DataFrame:
+    """Add '_With_School': the program (group) together with the school it belongs to."""
+    name = df[col].fillna("Not specified").astype(str)
+    school = df["School_Name"].fillna("Not specified").astype(str)
+    return df.assign(_With_School=school + sep + name)
+
+
 def student_year_matrix(df: pd.DataFrame) -> None:
     """Year against program or school, for one measure at a time, with totals in the labels."""
     with st.container(border=True):
-        panel_header("Year-wise cross view", "Choose a measure and compare years across programs or schools")
-        dims = {label: col for label, col in [("Program", "Program"), ("School", "School_Name"), ("Degree", "Degree")]
+        panel_header("Year-wise cross view", "Choose a measure and compare years across program groups (with their school) or schools")
+        group_col, group_label = program_column(df)
+        dims = {label: col for label, col in [(group_label, group_col), ("School", "School_Name"), ("Degree", "Degree")]
                 if col in df.columns and (df[col] != "Not specified").any()}
         if not dims or "Batch_Year" not in df.columns:
             st.info("Year and program / school details are needed for this view.")
@@ -1135,10 +1155,18 @@ def student_year_matrix(df: pd.DataFrame) -> None:
         dim = c1.radio("Compare by", list(dims), horizontal=True, key="st_matrix_dim")
         measure = c2.radio("Measure", [m[1] for m in STUDENT_MEASURES], horizontal=True, key="st_matrix_measure")
         value = next(m[0] for m in STUDENT_MEASURES if m[1] == measure)
-        g = summarise_students(df.assign(**{dims[dim]: df[dims[dim]].fillna("Not specified")}),
-                               [dims[dim], "Batch_Year"])
-        table = g.pivot_table(index=dims[dim], columns="Batch_Year", values=value, aggfunc="sum", fill_value=0)
-        table = table.loc[table.sum(axis=1).sort_values(ascending=False).index, sorted(table.columns)]
+        row_col = dims[dim]
+        data = df.assign(**{row_col: df[row_col].fillna("Not specified")})
+        if row_col == group_col:  # list each program group under the school it belongs to
+            data, row_col = with_school(data, row_col), "_With_School"
+            if group_col == "Program":
+                st.caption("The student sheet has no 'Program Group' column, so programs are shown instead.")
+        g = summarise_students(data, [row_col, "Batch_Year"])
+        table = g.pivot_table(index=row_col, columns="Batch_Year", values=value, aggfunc="sum", fill_value=0)
+        if row_col == "_With_School":  # keep each school's groups together
+            table = table.loc[sorted(table.index), sorted(table.columns)]
+        else:
+            table = table.loc[table.sum(axis=1).sort_values(ascending=False).index, sorted(table.columns)]
         ylab = [f"{i}  (total {t:,.0f})" for i, t in zip(table.index, table.sum(axis=1))]
         xlab = [f"{c}<br>total {t:,.0f}" for c, t in zip(table.columns, table.sum(axis=0))]
         fig = go.Figure(
@@ -1619,7 +1647,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store(version: int = 7) -> dict:  # raise the number when the loaded data changes shape
+def _store(version: int = 8) -> dict:  # raise the number when the loaded data changes shape
     """One copy of the prepared data, shared by every visitor. Treat the tables as read-only."""
     return {"lock": threading.Lock(), "data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None, "busy": False}
@@ -1765,11 +1793,15 @@ def build_summary_workbook(data, cycle_col: str, periods: list) -> bytes:
             if "Batch_Year" in stu.columns:
                 summarise_students(stu, "Batch_Year").sort_values("Batch_Year").to_excel(
                     writer, index=False, sheet_name="Student_Year_Summary")
+            if "Program_Group" in stu.columns:
+                keys_ = ["School_Name", "Program_Group"]
+                summarise_students(stu.fillna({c: "Not specified" for c in keys_}), keys_).sort_values(keys_).to_excel(
+                    writer, index=False, sheet_name="Student_Program_Group")
             for col, sheet_name in [("Program", "Student_Program_Summary"), ("Degree", "Student_Degree_Summary")]:
                 if col in stu.columns:
                     summarise_students(stu.fillna({col: "Not specified"}), col).to_excel(
                         writer, index=False, sheet_name=sheet_name)
-            detail = [c for c in ["Batch_Year", "School_Name", "Program", "Degree", "Gender"] if c in stu.columns]
+            detail = [c for c in ["Batch_Year", "School_Name", "Program_Group", "Program", "Degree", "Gender"] if c in stu.columns]
             summarise_students(stu.fillna({c: "Not specified" for c in detail}), detail).sort_values(detail).to_excel(
                 writer, index=False, sheet_name="Student_Detailed_Summary")
             if "Gender" in stu.columns:
@@ -1842,6 +1874,7 @@ def dashboard_page():
     for column, label, group in [("School_Name", "School / Institute", "school"),
                                  ("Patron_Category", "Patron type", "patron"),
                                  ("Gender", "Gender", "gender"),
+                                 ("Program_Group", "Program group", "program_group"),
                                  ("Program", "Program", "program")]:
         options = data["options"][column]
         if not options:
@@ -1881,6 +1914,7 @@ def dashboard_page():
         ("School", picks.get("School_Name", [])),
         ("Patron", picks.get("Patron_Category", [])),
         ("Gender", picks.get("Gender", [])),
+        ("Program group", picks.get("Program_Group", [])),
         ("Program", picks.get("Program", [])),
         ("Student year", selected_batches),
         ("Level", selected_levels),
@@ -2303,7 +2337,12 @@ def dashboard_page():
                     show_chart(fig, "st_school_rates")
 
             student_year_matrix(st_df)
-            student_breakdown_chart(st_df, "Program", "Program", "st_program")
+            group_col, group_label = program_column(st_df)
+            if group_col:
+                student_breakdown_chart(with_school(st_df, group_col), "_With_School",
+                                        f"School and {group_label.lower()}", "st_program")
+            else:
+                st.info("No program group details found in the student sheet.")
             student_breakdown_chart(st_df, "School_Name", "School", "st_school_all")
             student_breakdown_chart(st_df, "Degree", "Degree", "st_degree_all")
             student_breakdown_chart(st_df, "Gender", "Gender", "st_gender_all")
