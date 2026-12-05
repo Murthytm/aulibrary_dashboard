@@ -309,6 +309,12 @@ table.m-table {{ border-collapse: separate; border-spacing: 0; width: 100%; font
 .m-table th.alt {{ background: {AU_MAROON}; }}
 .m-table td:first-child {{ text-align: left; white-space: normal; min-width: 230px; }}
 .m-table tr.m-school td {{ text-align: center; font-weight: 700; color: #111; text-transform: uppercase; }}
+.m-table th.teal {{ background: #0B7285; }}
+.m-table.m-reg td:first-child {{ min-width: 0; }}
+.m-table.m-reg td.m-prog {{ text-align: left; white-space: normal; min-width: 220px; }}
+.m-table.m-reg td.m-sch {{ text-align: center; vertical-align: middle; white-space: normal; min-width: 130px; max-width: 160px; font-weight: 700; text-transform: uppercase; color: #111; }}
+.m-table .m-pct {{ display: block; font-size: .72rem; opacity: .75; }}
+.m-table td.m-tcol {{ border-right: 2px solid rgba(128,128,128,.6); }}
 .m-table tr.m-phd td {{ background: rgba(255,192,0,.14); }}
 .m-table tr.m-sub td {{ font-weight: 700; background: rgba(128,128,128,.16); }}
 .m-table tr.m-total td {{ font-weight: 700; background: {AU_NAVY}; color: #fff; }}
@@ -1312,43 +1318,67 @@ def membership_school_year_view(df: pd.DataFrame) -> None:
 
 
 def membership_register_view(df: pd.DataFrame) -> None:
-    """Membership status laid out like the library's Excel register, with correct totals added."""
-    years = sorted(df["Batch_Year"].unique(), reverse=True)
-    face_on = _has_face(df)
-    blocks = [("Members", "Membership as per Koha"), ("Total_Students", "Students per ERP")]
-    if face_on:
-        blocks.append(("Face_Registered", "Face Registration"))
+    """School | Program, then year columns for Students per ERP, Membership and Face Registered,
+    with totals and percentages (of students per ERP)."""
+    years = sorted(df["Batch_Year"].unique(), reverse=True)  # newest first, as in the register
+    blocks = [("Total_Students", "Students as per ERP"), ("Members", "Membership"),
+              ("Face_Registered", "Face Registered")]
     width = len(years) + 1
-    top = '<tr><th rowspan="2">School / Program</th>' + "".join(
-        f'<th colspan="{width}" class="{"alt" if i % 2 else ""}">{title}</th>' for i, (_, title) in enumerate(blocks))
-    top += '<th rowspan="2">Membership %</th></tr><tr>' + "".join(
-        "".join(f'<th class="{"alt" if i % 2 else ""}">{y}</th>' for y in years + ["Total"])
-        for i in range(len(blocks))) + "</tr>"
+    alt = lambda i: "alt" if i == 1 else ("teal" if i == 2 else "")
+    top = '<tr><th rowspan="2">School Name</th><th rowspan="2">Program</th>' + "".join(
+        f'<th colspan="{width}" class="{alt(i)}">{title}</th>' for i, (_, title) in enumerate(blocks))
+    top += '<th rowspan="2">Membership %</th><th rowspan="2">Face Reg %</th></tr><tr>' + "".join(
+        "".join(f'<th class="{alt(i)}">{y}</th>' for y in years + ["Total"]) for i in range(len(blocks))) + "</tr>"
+
+    def value_cell(value, students, show_pct: bool, bold: bool) -> str:
+        inner = _count(value)
+        if bold:
+            inner = f"<b>{inner}</b>"
+        if show_pct and value and students:
+            inner += f'<span class="m-pct">{value / students * 100:.1f}%</span>'
+        return f'<td class="{"m-tcol" if bold else ""}">{inner}</td>'
 
     def cells(part) -> str:
         by_year = part.groupby("Batch_Year")[MEASURE_COLS].sum().reindex(years, fill_value=0)
+        total = by_year.sum()
         out = ""
         for col, _ in blocks:
-            out += "".join(f"<td>{_count(by_year.at[y, col])}</td>" for y in years)
-            out += f"<td><b>{_count(by_year[col].sum())}</b></td>"
-        return out + _pct_cell(part["Members"].sum(), part["Total_Students"].sum())
+            share = col != "Total_Students"
+            out += "".join(value_cell(by_year.at[y, col], by_year.at[y, "Total_Students"], share, False) for y in years)
+            out += value_cell(total[col], total["Total_Students"], share, True)
+        return (out + _pct_cell(total["Members"], total["Total_Students"], True)
+                + _pct_cell(total["Face_Registered"], total["Total_Students"], True))
 
     body = []
-    span = width * len(blocks) + 1
     for school in df.sort_values("_Order")["School_Name"].unique():
         part = df[df["School_Name"] == school]
-        color = school_color(school)
-        body.append(f'<tr class="m-school"><td style="background:{color}">{html.escape(school)}</td>'
-                    f'<td colspan="{span}" style="background:{color}"></td></tr>')
-        for program in part.sort_values("_Order")["Program"].unique():
+        programs = part.sort_values("_Order")["Program"].unique()
+        school_cell = (f'<td class="m-sch" rowspan="{len(programs) + 1}" style="background:{school_color(school)}">'
+                       f'{html.escape(school)}</td>')
+        for k, program in enumerate(programs):
             sub = part[part["Program"] == program]
-            body.append(_row(program, cells(sub), "m-phd" if sub["Level"].iloc[0] == "Ph.D." else ""))
-        body.append(_row(f"Total - {school}", cells(part), "m-sub"))
-    body.append(_row("TOTAL", cells(df), "m-total"))
+            css = "m-phd" if sub["Level"].iloc[0] == "Ph.D." else ""
+            body.append(f'<tr class="{css}">{school_cell if k == 0 else ""}'
+                        f'<td class="m-prog">{html.escape(program)}</td>{cells(sub)}</tr>')
+        body.append(f'<tr class="m-sub"><td class="m-prog">School total</td>{cells(part)}</tr>')
+    body.append(f'<tr class="m-total"><td class="m-prog" colspan="2">GRAND TOTAL</td>{cells(df)}</tr>')
+
     with st.container(border=True):
-        panel_header("Library membership details", "Membership as per Koha against students per ERP, year by year. "
+        panel_header("Library membership details",
+                     "Percentages under Membership and Face Registered are of students per ERP. "
                      "Scroll sideways to see all columns.")
-        _table(top, body)
+        st.markdown(f'<div class="m-wrap"><table class="m-table m-reg"><thead>{top}</thead>'
+                    f'<tbody>{"".join(body)}</tbody></table></div>', unsafe_allow_html=True)
+        if not _has_face(df):
+            st.caption("The Excel file has no 'Face Registered' columns yet, so that block is empty.")
+
+    with st.container(border=True):
+        panel_header("School-wise totals", "Students, membership and face registration with percentages")
+        count_bars(_totals(df, "School_Name").reset_index(), "School_Name", "mb_reg_school")
+    with st.container(border=True):
+        panel_header("Year-wise totals", "Students, membership and face registration with percentages")
+        by_year = _totals(df, "Batch_Year").sort_index(ascending=False).reset_index()
+        count_bars(by_year, "Batch_Year", "mb_reg_year")
 
 
 def membership_tab(df: pd.DataFrame) -> None:
