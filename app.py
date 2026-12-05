@@ -59,21 +59,13 @@ ONLINE_PHYSICAL = {"Online Usage": STD_BLUE, "Physical Usage": STD_ORANGE}
 CIRC_COLORS = {"Checkout": STD_BLUE, "Checkin": STD_GREEN, "Renewal": STD_ORANGE}
 
 HEADER_H = 74
-FOOTER_SPACE = 360  # extra scroll room in the filter panel, so no filter stays hidden behind the footer
+FOOTER_SPACE = 90   # extra scroll room in the filter panel, so no filter stays hidden behind the footer
 SIDEBAR_W = 295
 PAGE_PAD = "clamp(.75rem, 2.2vw, 2.4rem)"
 
 # =====================================================================
 # FOOTER CONTENT  —  EDIT HERE
-# Replace each "#" with your link, e.g. "https://www.alliance.edu.in/contact-us/"
 # =====================================================================
-FOOTER_ABOUT = "Add a short description of the Central Library here."
-FOOTER_COLUMNS = {
-    "Quick links": [("Library home", "#"), ("Online catalogue (OPAC)", "#"), ("E-resources", "#"), ("Institutional repository", "#")],
-    "University": [("Alliance University", "https://www.alliance.edu.in"), ("About us", "#"), ("Admissions", "#"), ("Contact us", "#")],
-    "Follow us": [("Facebook", "#"), ("Instagram", "#"), ("LinkedIn", "#"), ("YouTube", "#")],
-}
-FOOTER_CONTACT = ["Address: add here", "Phone: add here", "Email: add here"]
 FOOTER_COPYRIGHT = "Alliance University Central Library. All rights reserved."
 
 st.markdown(
@@ -263,7 +255,7 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 .stTabs [data-baseweb="tab"] {{ height: 44px; padding: 0 16px; font-weight: 600; border-radius: 10px 10px 0 0; }}
 .stTabs [aria-selected="true"] {{ color: {AU_MAROON} !important; border-bottom-color: {AU_MAROON} !important; }}
 
-/* ---------- Website footer: fully visible with zero bottom clipping ---------- */
+/* ---------- Footer: copyright statement only ---------- */
 [data-testid="stMain"] {{
     margin-left: 0 !important;
     width: 100% !important;
@@ -290,19 +282,13 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
     position: relative !important;
     z-index: 101;
     margin: 28px calc(-1 * {PAGE_PAD}) 0 calc(-1 * ({SIDEBAR_W}px + {PAGE_PAD}));
-    padding: 28px 24px 28px;
+    padding: 16px 24px;
     background: {AU_NAVY};
     color: #ffffff;
     border-top: 3px solid {AU_GOLD};
-    overflow: visible !important;
-    height: auto !important;
+    text-align: center;
+    font-size: .82rem;
 }}
-.footer-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 22px; }}
-.footer-head {{ color: {AU_GOLD}; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 9px; }}
-.footer-text {{ font-size: .84rem; line-height: 1.7; opacity: .88; }}
-.site-footer a, .site-footer a:visited {{ display: block; color: #ffffff !important; text-decoration: none !important; font-size: .84rem; line-height: 1.9; opacity: .88; }}
-.site-footer a:hover {{ color: {AU_GOLD} !important; opacity: 1; }}
-.footer-bottom {{ margin-top: 20px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .2); font-size: .78rem; opacity: .82; text-align: center; }}
 [data-testid="stSidebarUserContent"] {{ padding-bottom: {FOOTER_SPACE}px !important; }}
 
 /* ---------- View switcher & instant feel ---------- */
@@ -429,6 +415,57 @@ def empty_state(raw_df: pd.DataFrame, what: str) -> None:
         st.info(f"No {what} records match the current filter selection.")
 
 
+# ---------- Data label helpers ----------
+LABEL_SIZE = 12
+MIN_LABEL_SIZE = 9
+
+
+def labels_on() -> bool:
+    return st.session_state.get("show_labels", True)
+
+
+def fmt_labels(values, suffix: str = "", decimals: int = 0) -> list:
+    """Full numbers with thousands separators. Zero and missing values get no label."""
+    return [f"{v:,.{decimals}f}{suffix}" if pd.notna(v) and v != 0 else "" for v in values]
+
+
+def bar_labels(values, position: str = "outside", angle: int = 0, **fmt) -> dict:
+    if not labels_on():
+        return {}
+    style = dict(text=fmt_labels(values, **fmt), textposition=position, textangle=angle,
+                 cliponaxis=False, constraintext="none")
+    if position == "inside":
+        style.update(insidetextanchor="middle", insidetextfont=dict(color="white", size=LABEL_SIZE),
+                     constraintext="both")
+    else:
+        style.update(textfont=dict(size=LABEL_SIZE))
+    return style
+
+
+def line_labels(values, position: str = "top center", every: int = 1, color=None) -> dict:
+    if not labels_on():
+        return {"mode": "lines+markers"}
+    text = fmt_labels(values)
+    last = len(text) - 1
+    text = [t if (last - i) % every == 0 else "" for i, t in enumerate(text)]
+    font = dict(size=LABEL_SIZE)
+    if color:
+        font["color"] = color
+    return {"mode": "lines+markers+text", "text": text, "textposition": position, "textfont": font}
+
+
+def headroom(values, factor: float = 1.25) -> list:
+    """Axis range that leaves space above (or beside) the longest bar for its label."""
+    vals = [float(v) for v in values if pd.notna(v)]
+    top = max(vals, default=0)
+    return [0, top * factor if top > 0 else 1]
+
+
+def hide_crowded_labels(fig: go.Figure) -> None:
+    """Hide a label rather than shrink it until unreadable (it reappears on zoom; hover always works)."""
+    fig.update_layout(uniformtext=dict(minsize=MIN_LABEL_SIZE, mode="hide"))
+
+
 # ---------- Chart builders ----------
 def column_chart(labels, values, key, height=340, highlight_peak=True, color=STD_BLUE, y_title=None):
     vals = list(values)
@@ -437,12 +474,12 @@ def column_chart(labels, values, key, height=340, highlight_peak=True, color=STD
     fig = go.Figure(
         go.Bar(
             x=list(labels), y=vals, marker_color=colors,
-            text=vals, texttemplate="%{y:.2s}", textposition="outside", cliponaxis=False,
             hovertemplate="<b>%{x}</b><br>%{y:,.0f}<extra></extra>",
+            **bar_labels(vals, angle=-90 if len(vals) > 8 else 0),
         )
     )
     style_fig(fig, height, legend=False)
-    fig.update_yaxes(title=y_title, rangemode="tozero")
+    fig.update_yaxes(title=y_title, range=headroom(vals, 1.28))
     show_chart(fig, key)
 
 
@@ -451,8 +488,8 @@ def hbar_chart(series: pd.Series, key, color=STD_BLUE, top_n=15):
     fig = go.Figure(
         go.Bar(
             x=s.values, y=s.index.astype(str), orientation="h", marker_color=color,
-            text=s.values, texttemplate="%{x:,.0f}", textposition="outside", cliponaxis=False,
             hovertemplate="<b>%{y}</b><br>%{x:,.0f}<extra></extra>",
+            **bar_labels(s.values),
         )
     )
     style_fig(fig, max(260, 36 * len(s) + 60), legend=False)
@@ -462,16 +499,23 @@ def hbar_chart(series: pd.Series, key, color=STD_BLUE, top_n=15):
 
 
 def donut_chart(labels, values, key, center_text="", colors=None, height=340):
+    values = list(values)
+    total = sum(values) or 1
     fig = go.Figure(
         go.Pie(
-            labels=list(labels), values=list(values), hole=0.62, sort=False,
+            labels=list(labels), values=values, hole=0.62, sort=False,
             marker=dict(colors=colors or CAT_COLORS, line=dict(color="rgba(255,255,255,0.65)", width=1.5)),
-            textinfo="percent", textfont=dict(size=12.5, color="white"),
+            textinfo="text" if labels_on() else "none",
+            text=[f"{v:,.0f} ({v / total * 100:.1f}%)" if v else "" for v in values],
+            textposition="auto", automargin=True,
+            insidetextfont=dict(size=LABEL_SIZE, color="white"), outsidetextfont=dict(size=LABEL_SIZE),
+            insidetextorientation="horizontal",
             hovertemplate="<b>%{label}</b><br>%{value:,.0f} (%{percent})<extra></extra>",
         )
     )
     style_fig(fig, height, legend=True)
     fig.update_layout(
+        margin=dict(l=40, r=40, t=30, b=10),
         legend=dict(orientation="h", yanchor="top", y=-0.02, xanchor="center", x=0.5),
         annotations=[dict(text=center_text, x=0.5, y=0.5, showarrow=False, font=dict(size=16))],
     )
@@ -541,24 +585,10 @@ def site_header(active: str) -> None:
     )
 
 
-def _footer_link(label: str, url: str) -> str:
-    new_tab = ' target="_blank" rel="noopener"' if url.startswith("http") else ' target="_self"'
-    return f'<a href="{html.escape(url, quote=True)}"{new_tab}>{html.escape(label)}</a>'
-
-
 def site_footer() -> None:
-    """Website footer; edit the FOOTER_* values near the top of this file."""
-    about = (f'<div><div class="footer-head">Central Library</div>'
-             f'<div class="footer-text">{html.escape(FOOTER_ABOUT)}</div></div>')
-    links = "".join(
-        f'<div><div class="footer-head">{html.escape(title)}</div>{"".join(_footer_link(*i) for i in items)}</div>'
-        for title, items in FOOTER_COLUMNS.items()
-    )
-    contact = (f'<div><div class="footer-head">Contact</div>'
-               f'<div class="footer-text">{"<br>".join(html.escape(c) for c in FOOTER_CONTACT)}</div></div>')
+    """Footer with the copyright statement only."""
     st.markdown(
-        f'<div class="site-footer"><div class="footer-grid">{about}{links}{contact}</div>'
-        f'<div class="footer-bottom">© {datetime.now(IST).year} {html.escape(FOOTER_COPYRIGHT)}</div></div>',
+        f'<div class="site-footer">© {datetime.now(IST).year} {html.escape(FOOTER_COPYRIGHT)}</div>',
         unsafe_allow_html=True,
     )
 
@@ -665,7 +695,7 @@ def classify_and_parse(uploaded_files) -> dict:
                 usage_list.append(df)
 
             elif {"School_Name", "Degree", "Membership Status", "Face Registration Status"}.issubset(cols):
-                student_list.append(df)
+                student_list.append(add_batch_year(df))
 
             elif cols in ({"Library_no"}, {"Face Registration"}):
                 continue
@@ -783,6 +813,73 @@ def summarise_students(df: pd.DataFrame, by: str) -> pd.DataFrame:
     g["Membership %"] = (g["Members"] / g["Total_Students"] * 100).round(1)
     g["Face Reg %"] = (g["Face_Registered"] / g["Total_Students"] * 100).round(1)
     return g.sort_values("Total_Students", ascending=False)
+
+
+BATCH_ALIASES = ("batchyear", "batch", "yearofbatch", "batchname", "admissionyear",
+                 "yearofadmission", "joiningyear", "yearofjoining")
+
+
+def parse_batch_year(value) -> str:
+    """Starting year of a batch: 2023, 2023.0, '2023-27', 'Batch 2023-2027' or '23-27' all give '2023'."""
+    if pd.isna(value):
+        return "Not specified"
+    if hasattr(value, "year"):
+        return str(value.year)
+    text = str(value).strip()
+    m = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", text)
+    if m:
+        return m.group(1)
+    m = re.search(r"(?<!\d)(\d{2})\s*[-–/]\s*\d{2}(?!\d)", text)
+    return f"20{m.group(1)}" if m else "Not specified"
+
+
+def add_batch_year(df: pd.DataFrame) -> pd.DataFrame:
+    names = {c: re.sub(r"[^a-z]", "", str(c).lower()) for c in df.columns}
+    column = next((c for alias in BATCH_ALIASES for c, v in names.items() if v == alias), None)
+    if column is None:
+        column = next((c for c, v in names.items() if "batch" in v), None)
+    df["Batch_Year"] = df[column].map(parse_batch_year) if column is not None else "Not specified"
+    return df
+
+
+def batch_membership_section(df: pd.DataFrame) -> None:
+    """Year-wise membership, where the year is the student's batch year."""
+    known = df[df["Batch_Year"] != "Not specified"] if "Batch_Year" in df.columns else df.iloc[0:0]
+    with st.container(border=True):
+        panel_header("Year-wise membership (by batch year)", "Enrolled, library members and face-registered per batch")
+        if known.empty:
+            st.info("No batch year found. Add a 'Batch' or 'Batch Year' column to the student list (e.g. 2023 or 2023-27).")
+            return
+        by = summarise_students(known, "Batch_Year").sort_values("Batch_Year")
+        years = by["Batch_Year"].tolist()
+        counts = [("Total_Students", "Enrolled", STD_BLUE), ("Members", "Library members", STD_GREEN),
+                  ("Face_Registered", "Face registered", STD_TEAL)]
+        fig = go.Figure()
+        for col, name, color in counts:
+            fig.add_bar(x=years, y=by[col], name=name, marker_color=color,
+                        hovertemplate=f"<b>Batch %{{x}}</b><br>{name}: %{{y:,.0f}}<extra></extra>",
+                        **bar_labels(by[col], angle=-90 if len(years) > 5 else 0))
+        style_fig(fig, 420)
+        fig.update_layout(barmode="group", bargap=0.18, bargroupgap=0.05)
+        fig.update_xaxes(type="category", title_text="Batch year")
+        fig.update_yaxes(range=headroom(by["Total_Students"], 1.25))
+        show_chart(fig, "st_batch_counts")
+        missing = len(df) - len(known)
+        if missing:
+            st.caption(f"{missing:,} student(s) without a readable batch year are not shown in the year-wise charts.")
+
+    with st.container(border=True):
+        panel_header("Year-wise adoption rate (by batch year)", "Membership % and face registration %")
+        fig = go.Figure()
+        for col, name, color in [("Membership %", "Membership %", STD_BLUE), ("Face Reg %", "Face Reg %", STD_TEAL)]:
+            fig.add_bar(x=years, y=by[col], name=name, marker_color=color,
+                        hovertemplate=f"<b>Batch %{{x}}</b><br>{name}: %{{y:.1f}}%<extra></extra>",
+                        **bar_labels(by[col], angle=-90 if len(years) > 7 else 0, suffix="%", decimals=1))
+        style_fig(fig, 380)
+        fig.update_layout(barmode="group", bargap=0.22, bargroupgap=0.05)
+        fig.update_xaxes(type="category", title_text="Batch year")
+        fig.update_yaxes(range=[0, 125], ticksuffix="%")
+        show_chart(fig, "st_batch_rates")
 
 
 def period_summary(ff, tr, us, cycle_col) -> pd.DataFrame:
@@ -1128,6 +1225,9 @@ def build_summary_workbook(data, cycle_col: str, periods: list) -> bytes:
                 writer, index=False, sheet_name="Usage_Summary")
         if not stu.empty:
             summarise_students(stu, "School_Name").to_excel(writer, index=False, sheet_name="Student_Summary")
+            if "Batch_Year" in stu.columns:
+                summarise_students(stu, "Batch_Year").sort_values("Batch_Year").to_excel(
+                    writer, index=False, sheet_name="Student_Batch_Summary")
             if "Gender" in stu.columns:
                 summarise_students(stu, "Gender").to_excel(writer, index=False, sheet_name="Student_Gender_Summary")
         if not writer.sheets:
@@ -1171,6 +1271,7 @@ def dashboard_page():
 
     sidebar_title("Filters")
     st.sidebar.caption("Nothing ticked means all.")
+    st.sidebar.toggle("Show data labels", value=True, key="show_labels")
 
     with st.sidebar.expander("Year type", expanded=False):
         cycle = st.radio("Year type", list(CYCLES), key="year_type", label_visibility="collapsed")
@@ -1273,18 +1374,28 @@ def dashboard_page():
                 if not ff_df.empty:
                     m_ff = ff_df.groupby("MonthName")["Footfall"].sum().reindex(months, fill_value=0)
                     fig.add_bar(x=months, y=m_ff.values, name="Footfall", marker_color=STD_BLUE, opacity=0.9,
-                                hovertemplate="<b>%{x}</b><br>Footfall: %{y:,.0f}<extra></extra>")
+                                hovertemplate="<b>%{x}</b><br>Footfall: %{y:,.0f}<extra></extra>",
+                                **bar_labels(m_ff.values, position="inside", angle=-90))
                 if not tr_df.empty:
                     m_tr = tr_df.groupby("MonthName")["TOTAL"].sum().reindex(months, fill_value=0)
                     fig.add_trace(
-                        go.Scatter(x=months, y=m_tr.values, name="Circulation", mode="lines+markers",
+                        go.Scatter(x=months, y=m_tr.values, name="Circulation",
                                    line=dict(color=STD_ORANGE, width=3), marker=dict(size=8),
-                                   hovertemplate="<b>%{x}</b><br>Circulation: %{y:,.0f}<extra></extra>"),
+                                   hovertemplate="<b>%{x}</b><br>Circulation: %{y:,.0f}<extra></extra>",
+                                   cliponaxis=False, **line_labels(m_tr.values)),
                         secondary_y=True,
                     )
-                style_fig(fig, 380)
+                style_fig(fig, 440)
+                # Bars use the lower half and the line the upper half, so their labels do not collide.
                 fig.update_yaxes(title_text="Footfall", secondary_y=False, rangemode="tozero")
                 fig.update_yaxes(title_text="Circulation", secondary_y=True, showgrid=False, rangemode="tozero")
+                if not ff_df.empty and not tr_df.empty:
+                    top_ff = float(m_ff.max()) or 1
+                    top_tr = float(m_tr.max()) or 1
+                    fig.update_yaxes(secondary_y=False, range=[0, top_ff * 1.9],
+                                     tickvals=[top_ff * i / 4 for i in range(5)], tickformat="~s")
+                    fig.update_yaxes(secondary_y=True, range=[-top_tr * 1.1, top_tr * 1.2],
+                                     tickvals=[top_tr * i / 4 for i in range(5)], tickformat="~s")
                 show_chart(fig, "ov_visits_vs_borrowing")
 
         section_header(f"{cycle_name}-on-{cycle_name.split()[0]} comparison")
@@ -1300,22 +1411,23 @@ def dashboard_page():
                         panel_header(metric, "Period totals & YoY %")
                         yoy_col = f"{metric} YoY %"
                         yoy_text = [
-                            f"{v:+.1f}%" if pd.notna(v) else "Base"
-                            for v in ps[yoy_col]
+                            f"{val:,.0f}<br>{f'{v:+.1f}%' if pd.notna(v) else 'Base'}" if pd.notna(val) else ""
+                            for val, v in zip(ps[metric], ps[yoy_col])
                         ]
                         fig = go.Figure(
                             go.Bar(
                                 x=ps.index.tolist(),
                                 y=ps[metric].fillna(0).tolist(),
                                 marker_color=colr,
-                                text=yoy_text,
+                                text=yoy_text if labels_on() else None,
                                 textposition="outside",
                                 cliponaxis=False,
                                 hovertemplate="<b>%{x}</b><br>" + metric + ": %{y:,.0f}<extra></extra>",
                             )
                         )
-                        style_fig(fig, 280, legend=False)
-                        fig.update_yaxes(rangemode="tozero")
+                        style_fig(fig, 320, legend=False)
+                        fig.update_xaxes(type="category")
+                        fig.update_yaxes(range=headroom(ps[metric], 1.3))
                         show_chart(fig, f"ov_period_{metric}")
 
     # =====================================================================
@@ -1355,7 +1467,7 @@ def dashboard_page():
                         donut_chart(pc.index, pc.values, "ff_patron_donut", center_text=n(pc.sum()))
 
             with st.container(border=True):
-                panel_header("Daily footfall trend", "Daily visits with 7-day rolling average")
+                panel_header("Daily footfall trend", "Opens on the latest 45 days; drag the slider below to see other dates")
                 daily = ff_df.groupby(ff_df["Date"].dt.normalize())["Footfall"].sum().sort_index()
                 daily = daily.asfreq("D", fill_value=0)
                 cal = add_cycle_columns(pd.DataFrame({"Date": daily.index}))
@@ -1364,14 +1476,23 @@ def dashboard_page():
                     keep &= cal[cycle_col].isin(selected_years)
                 keep = keep.to_numpy()
                 daily = daily.where(keep)
+                avg = daily.rolling(7, min_periods=1).mean().where(keep)
                 fig = go.Figure()
                 fig.add_bar(x=daily.index, y=daily.values, name="Daily visits", marker_color=STD_BLUE, opacity=0.35,
-                            hovertemplate="%{x|%d %b %Y}<br>%{y:,.0f} visits<extra></extra>")
-                fig.add_trace(go.Scatter(x=daily.index, y=daily.rolling(7, min_periods=1).mean().where(keep), name="7-day average",
-                                         mode="lines", line=dict(color=STD_ORANGE, width=2.6),
-                                         hovertemplate="%{x|%d %b %Y}<br>Avg: %{y:,.0f}<extra></extra>"))
-                style_fig(fig, 340)
-                fig.update_xaxes(rangeslider=dict(visible=True, thickness=0.06))
+                            hovertemplate="%{x|%d %b %Y}<br>%{y:,.0f} visits<extra></extra>",
+                            **bar_labels(daily.values, angle=-90))
+                fig.add_trace(go.Scatter(x=daily.index, y=avg, name="7-day average",
+                                         line=dict(color=STD_ORANGE, width=2.6), marker=dict(size=4),
+                                         hovertemplate="%{x|%d %b %Y}<br>Avg: %{y:,.0f}<extra></extra>",
+                                         **line_labels(avg.values, every=7, color=STD_ORANGE)))
+                style_fig(fig, 420)
+                hide_crowded_labels(fig)
+                fig.update_xaxes(rangeslider=dict(visible=True, thickness=0.08))
+                fig.update_yaxes(range=headroom(daily.values, 1.35))
+                last_day = daily.last_valid_index()
+                if last_day is not None and len(daily) > 45:
+                    # Open on the latest 45 days so every label is readable; drag the slider for more.
+                    fig.update_xaxes(range=[last_day - pd.Timedelta(days=44.5), last_day + pd.Timedelta(days=0.5)])
                 show_chart(fig, "ff_daily")
 
             col_c, col_d = st.columns(2)
@@ -1401,12 +1522,14 @@ def dashboard_page():
                 fig = go.Figure(
                     go.Heatmap(
                         z=heat.values, x=heat.columns, y=heat.index,
-                        colorscale=[[0, "rgba(31,119,180,0.08)"], [0.5, STD_BLUE], [1, AU_NAVY]], xgap=3, ygap=3,
+                        colorscale=[[0, "#EAF3FA"], [0.5, STD_BLUE], [1, AU_NAVY]], xgap=3, ygap=3,
+                        text=[fmt_labels(row) for row in heat.values],
+                        texttemplate="%{text}" if labels_on() else None, textfont=dict(size=11),
                         hovertemplate="%{y}, %{x}<br>%{z:,.0f} visits<extra></extra>",
                         colorbar=dict(title="Visits", thickness=12),
                     )
                 )
-                style_fig(fig, 320, legend=False)
+                style_fig(fig, 360, legend=False)
                 fig.update_yaxes(autorange="reversed", showgrid=False)
                 show_chart(fig, "ff_heatmap")
 
@@ -1436,9 +1559,11 @@ def dashboard_page():
                     fig = go.Figure()
                     for c in ["Checkout", "Checkin", "Renewal"]:
                         fig.add_bar(x=months, y=m_tr[c], name=c, marker_color=CIRC_COLORS[c],
-                                    hovertemplate=f"<b>%{{x}}</b><br>{c}: %{{y:,.0f}}<extra></extra>")
-                    style_fig(fig, 360)
-                    fig.update_layout(barmode="group", bargap=0.22, bargroupgap=0.06)
+                                    hovertemplate=f"<b>%{{x}}</b><br>{c}: %{{y:,.0f}}<extra></extra>",
+                                    **bar_labels(m_tr[c], angle=-90))
+                    style_fig(fig, 440)
+                    fig.update_layout(barmode="group", bargap=0.12, bargroupgap=0.04)
+                    fig.update_yaxes(range=headroom(m_tr.to_numpy().ravel(), 1.3))
                     show_chart(fig, "tr_monthly")
             with col_b:
                 with st.container(border=True):
@@ -1456,10 +1581,16 @@ def dashboard_page():
                     fig = go.Figure()
                     for c in ["Checkout", "Checkin", "Renewal"]:
                         fig.add_bar(y=s_plot.index.astype(str), x=s_plot[c], name=c, orientation="h", marker_color=CIRC_COLORS[c],
-                                    hovertemplate=f"<b>%{{y}}</b><br>{c}: %{{x:,.0f}}<extra></extra>")
-                    style_fig(fig, max(300, 36 * len(s_plot) + 80))
-                    fig.update_layout(barmode="stack", bargap=0.25)
-                    fig.update_xaxes(showgrid=True, gridcolor=GRID_RGBA)
+                                    hovertemplate=f"<b>%{{y}}</b><br>{c}: %{{x:,.0f}}<extra></extra>",
+                                    **bar_labels(s_plot[c], position="inside"))
+                    if labels_on():  # total at the end of each stacked bar
+                        for school, total in s_plot["Total"].items():
+                            fig.add_annotation(x=total, y=str(school), text=f"<b>{total:,.0f}</b>", showarrow=False,
+                                               xanchor="left", xshift=6)
+                    style_fig(fig, max(300, 40 * len(s_plot) + 80))
+                    hide_crowded_labels(fig)
+                    fig.update_layout(barmode="stack", bargap=0.22)
+                    fig.update_xaxes(showgrid=True, gridcolor=GRID_RGBA, range=headroom(s_plot["Total"], 1.15))
                     fig.update_yaxes(showgrid=False)
                     show_chart(fig, "tr_school")
 
@@ -1503,9 +1634,11 @@ def dashboard_page():
                     fig = go.Figure()
                     for c in m_us.columns:
                         fig.add_bar(x=months, y=m_us[c], name=c, marker_color=ONLINE_PHYSICAL.get(c, STD_SLATE),
-                                    hovertemplate=f"<b>%{{x}}</b><br>{c}: %{{y:,.0f}}<extra></extra>")
-                    style_fig(fig, 360)
-                    fig.update_layout(barmode="group", bargap=0.22, bargroupgap=0.06)
+                                    hovertemplate=f"<b>%{{x}}</b><br>{c}: %{{y:,.0f}}<extra></extra>",
+                                    **bar_labels(m_us[c], angle=-90))
+                    style_fig(fig, 440)
+                    fig.update_layout(barmode="group", bargap=0.18, bargroupgap=0.05)
+                    fig.update_yaxes(range=headroom(m_us.to_numpy().ravel(), 1.3))
                     show_chart(fig, "us_monthly")
             with col_b:
                 with st.container(border=True):
@@ -1526,8 +1659,8 @@ def dashboard_page():
                     sub = top[top["Usage Category"] == catg]
                     fig.add_bar(y=sub["Usage_Type"].astype(str), x=sub["Total_Usage"], orientation="h", name=catg,
                                 marker_color=ONLINE_PHYSICAL.get(catg, STD_SLATE),
-                                text=sub["Total_Usage"], texttemplate="%{x:,.0f}", textposition="outside", cliponaxis=False,
-                                hovertemplate="<b>%{y}</b><br>%{x:,.0f}<extra></extra>")
+                                hovertemplate="<b>%{y}</b><br>%{x:,.0f}<extra></extra>",
+                                **bar_labels(sub["Total_Usage"]))
                 style_fig(fig, max(300, 36 * len(top) + 80))
                 fig.update_xaxes(showgrid=True, gridcolor=GRID_RGBA, range=[0, float(top["Total_Usage"].max()) * 1.18])
                 fig.update_yaxes(showgrid=False, categoryorder="array", categoryarray=top["Usage_Type"].astype(str).tolist())
@@ -1553,6 +1686,8 @@ def dashboard_page():
             )
             st.write("")
 
+            batch_membership_section(st_df)
+
             col_a, col_b = st.columns([2, 3])
             school_summary = summarise_students(st_df, "School_Name")
             with col_a:
@@ -1561,7 +1696,8 @@ def dashboard_page():
                     fig = go.Figure(
                         go.Funnel(
                             y=["Enrolled", "Library members", "Face registered"], x=[total_stu, members, face_reg],
-                            marker=dict(color=[STD_BLUE, STD_GREEN, STD_TEAL]), textinfo="value+percent initial",
+                            marker=dict(color=[STD_BLUE, STD_GREEN, STD_TEAL]),
+                            textinfo="value+percent initial" if labels_on() else "none", textposition="auto",
                             hovertemplate="<b>%{y}</b><br>%{x:,.0f}<extra></extra>",
                         )
                     )
@@ -1573,11 +1709,11 @@ def dashboard_page():
                     sp = school_summary.sort_values("Membership %", ascending=True)
                     fig = go.Figure()
                     fig.add_bar(y=sp["School_Name"].astype(str), x=sp["Membership %"], name="Membership %", orientation="h",
-                                marker_color=STD_BLUE, text=sp["Membership %"], texttemplate="%{x:.1f}%", textposition="outside",
-                                cliponaxis=False, hovertemplate="<b>%{y}</b><br>Membership: %{x:.1f}%<extra></extra>")
+                                marker_color=STD_BLUE, hovertemplate="<b>%{y}</b><br>Membership: %{x:.1f}%<extra></extra>",
+                                **bar_labels(sp["Membership %"], suffix="%", decimals=1))
                     fig.add_bar(y=sp["School_Name"].astype(str), x=sp["Face Reg %"], name="Face Reg %", orientation="h",
-                                marker_color=STD_TEAL, text=sp["Face Reg %"], texttemplate="%{x:.1f}%", textposition="outside",
-                                cliponaxis=False, hovertemplate="<b>%{y}</b><br>Face reg: %{x:.1f}%<extra></extra>")
+                                marker_color=STD_TEAL, hovertemplate="<b>%{y}</b><br>Face reg: %{x:.1f}%<extra></extra>",
+                                **bar_labels(sp["Face Reg %"], suffix="%", decimals=1))
                     style_fig(fig, max(360, 52 * len(sp) + 80))
                     fig.update_layout(barmode="group", bargap=0.3, bargroupgap=0.05)
                     fig.update_xaxes(range=[0, 118], showgrid=True, gridcolor=GRID_RGBA, ticksuffix="%")
@@ -1751,10 +1887,12 @@ def admin_page():
                     if df.empty:
                         continue
                     s = df.dropna(subset=["Date"]).groupby(df["Date"].dt.to_period("M").astype(str)).size()
-                    fig.add_trace(go.Scatter(x=s.index, y=s.values, name=DATASETS[key], mode="lines+markers",
-                                             line=dict(color=colr, width=2.5),
-                                             hovertemplate="%{x}<br>%{y:,} records<extra></extra>"))
-                style_fig(fig, 340)
+                    position = {"footfall": "top center", "transactions": "bottom center", "total_usage": "middle right"}[key]
+                    fig.add_trace(go.Scatter(x=s.index, y=s.values, name=DATASETS[key],
+                                             line=dict(color=colr, width=2.5), cliponaxis=False,
+                                             hovertemplate="%{x}<br>%{y:,} records<extra></extra>",
+                                             **line_labels(s.values, position=position, color=colr)))
+                style_fig(fig, 420)
                 show_chart(fig, "admin_coverage")
 
     with t_exp:
