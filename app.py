@@ -536,6 +536,7 @@ def donut_chart(labels, values, key, center_text="", colors=None, height=340):
         legend_names = [f"{nm}: {v:,.0f} ({p:.1f}%)" for nm, v, p in zip(names, values, shares)]
     else:
         legend_names = names
+    # Only slices with enough room carry a label on the ring; the legend covers all of them.
     on_slice = [f"{p:.1f}%" if labels_on() and p >= 5 else "" for p in shares]
     fig = go.Figure(
         go.Pie(
@@ -547,7 +548,7 @@ def donut_chart(labels, values, key, center_text="", colors=None, height=340):
         )
     )
     legend_h = 24 * len(names) + 20
-    ring_h = max(height - 60, legend_h)
+    ring_h = max(height - 60, legend_h)  # ring area at least as tall as the legend, so it never needs scrolling
     style_fig(fig, ring_h + legend_h + 20, legend=True)
     fig.update_layout(
         margin=dict(l=10, r=10, t=10, b=legend_h + 10),
@@ -657,7 +658,7 @@ COLUMN_ALIASES = {
     "School_Name": ("schoolname", "school", "schoolinstitute", "institute", "institutename"),
     "Patron_Category": ("patroncategory", "patrontype", "patroncategorytype"),
     "Gender": ("gender", "sex"),
-    "Programgroup": ("programgroup", "programmegroup", "progamgroup", "programgrp", "coursegroup"),
+    "Program": ("program", "programme", "programname", "programmename", "course", "coursename"),
 }
 
 
@@ -689,19 +690,14 @@ def open_excel(raw: bytes) -> pd.ExcelFile:
 MEMBERSHIP_MEASURES = {"student": "Total_Students", "member": "Members", "face": "Face_Registered"}
 
 
-def _is_programgroup_header(label: str) -> bool:
-    key = re.sub(r"[^a-z]", "", label.lower())
-    return key in COLUMN_ALIASES["Programgroup"]
-
-
 def parse_membership_sheet(raw: pd.DataFrame):
-    """Read the 'Data_Entry' layout: School | Programgroup | Level, then one block of year columns each for
+    """Read the 'Data_Entry' layout: School | Program | Level, then one block of year columns each for
     Students (ERP), Library Members (Koha) and Face Registered. Returns None for any other sheet."""
     if raw.shape[1] < 4:
         return None
     text = lambda v: "" if pd.isna(v) else str(v).strip()
     head = next((i for i in range(min(10, len(raw) - 1))
-                 if text(raw.iat[i, 0]).lower() == "school" and _is_programgroup_header(text(raw.iat[i, 1]))), None)
+                 if text(raw.iat[i, 0]).lower() == "school" and text(raw.iat[i, 1]).lower() == "program"), None)
     if head is None:
         return None
     columns, group, level_col = [], "", None
@@ -720,8 +716,8 @@ def parse_membership_sheet(raw: pd.DataFrame):
         return None
     records = []
     for order, i in enumerate(range(head + 2, len(raw))):
-        school, prog_group = text(raw.iat[i, 0]), text(raw.iat[i, 1])
-        if not school or not prog_group:
+        school, program = text(raw.iat[i, 0]), text(raw.iat[i, 1])
+        if not school or not program:
             continue
         level = text(raw.iat[i, level_col]) if level_col is not None else ""
         years = {}
@@ -729,13 +725,13 @@ def parse_membership_sheet(raw: pd.DataFrame):
             value = pd.to_numeric(raw.iat[i, j], errors="coerce")
             years.setdefault(year, {m: 0 for m in MEMBERSHIP_MEASURES.values()})[measure] += 0 if pd.isna(value) else value
         for year, values in years.items():
-            records.append({"School_Name": school, "Programgroup": prog_group, "Level": level or "Not specified",
+            records.append({"School_Name": school, "Program": program, "Level": level or "Not specified",
                             "Batch_Year": year, "_Order": order, "_Has_Face": True, **values})
     return pd.DataFrame(records) if records else None
 
 
-def program_level(program_group: str) -> str:
-    p = re.sub(r"[^a-z]", "", program_group.lower())
+def program_level(program: str) -> str:
+    p = re.sub(r"[^a-z]", "", program.lower())
     if p.startswith("phd"):
         return "Ph.D."
     if p.startswith("m"):
@@ -752,7 +748,7 @@ def tidy_school(name: str) -> str:
 
 
 def parse_register_sheet(raw: pd.DataFrame):
-    """Read the 'Library Memberships Details' register using Programgroup under school headings,
+    """Read the 'Library Memberships Details' register: programs in column A under school headings,
     a 'Membership as per Koha' block and a 'Students per ERP' block, each with one column per year.
     A 'Face Registration' block is read too if one is added. Returns None for any other sheet."""
     if raw.shape[1] < 3:
@@ -766,14 +762,10 @@ def parse_register_sheet(raw: pd.DataFrame):
             break
     if head is None:
         return None
-
-    col_headers = [re.sub(r"[^a-z]", "", text(raw.iat[head, j]).lower()) for j in range(min(4, raw.shape[1]))]
-    pg_col = next((j for j, h in enumerate(col_headers) if h in COLUMN_ALIASES["Programgroup"]), 0)
-    data_start_col = max(1, pg_col + 1)
-
     columns, group = [], ""
-    for j in range(data_start_col, raw.shape[1]):
+    for j in range(1, raw.shape[1]):
         title = text(raw.iat[head, j]).lower()
+        # A 'TOTAL' caption sitting above a year column does not end the current block.
         if "face" in title:
             group = "Face_Registered"
         elif "membership" in title:
@@ -795,25 +787,22 @@ def parse_register_sheet(raw: pd.DataFrame):
     school = tidy_school(first) if is_heading(first) else None
     records = []
     for order, i in enumerate(range(head + 2, len(raw))):
-        col0 = re.sub(r"\s+", " ", text(raw.iat[i, 0]))
-        prog_group = re.sub(r"\s+", " ", text(raw.iat[i, pg_col]))
-        if not col0 and not prog_group:
-            school = None
+        name = re.sub(r"\s+", " ", text(raw.iat[i, 0]))
+        if not name:
+            school = None  # a blank row closes the school section
             continue
-        if is_heading(col0):
-            school = tidy_school(col0)
+        if is_heading(name):
+            school = tidy_school(name)
             continue
-        if re.fullmatch(r"(grand |sub )?total", (prog_group or col0).lower()):
+        if re.fullmatch(r"(grand |sub )?total", name.lower()):
             continue
-        label_val = prog_group or col0
         years = {y: {m: 0 for m in MEMBERSHIP_MEASURES.values()} for y in years_all}
         for j, measure, year in columns:
             value = pd.to_numeric(raw.iat[i, j], errors="coerce")
             years[year][measure] += 0 if pd.isna(value) else value
         for year, values in years.items():
-            records.append({"School_Name": school or "Other Programmes", "Programgroup": label_val,
-                            "Level": program_level(label_val), "Batch_Year": year,
-                            "_Order": order, "_Has_Face": has_face, **values})
+            records.append({"School_Name": school or "Other Programmes", "Program": name, "Level": program_level(name),
+                            "Batch_Year": year, "_Order": order, "_Has_Face": has_face, **values})
     return pd.DataFrame(records) if records else None
 
 
@@ -830,6 +819,7 @@ def classify_and_parse(uploaded_files) -> dict:
             unrecognized.append(f"{fname} -> (unreadable file)")
             continue
 
+        # A membership workbook: read its data entry sheet only; its other sheets are calculated views.
         found = False
         for sheet in xl.sheet_names:
             raw_sheet = xl.parse(sheet, header=None)
@@ -876,9 +866,7 @@ def classify_and_parse(uploaded_files) -> dict:
                 df["Total_Usage"] = pd.to_numeric(df["Total_Usage"], errors="coerce").fillna(0)
                 usage_list.append(df)
 
-            elif {"Membership Status", "Face Registration Status"}.issubset(cols) and cols & {"School_Name", "Programgroup"}:
-                if "School_Name" not in df.columns:
-                    df["School_Name"] = "Not specified"
+            elif {"School_Name", "Membership Status", "Face Registration Status"}.issubset(cols):
                 student_list.append(add_batch_year(df))
 
             elif cols in ({"Library_no"}, {"Face Registration"}):
@@ -1026,7 +1014,7 @@ def add_batch_year(df: pd.DataFrame) -> pd.DataFrame:
         column = next((c for c, v in names.items() if "batch" in v), None)
     if column is not None:
         df["Batch_Year"] = df[column].map(parse_batch_year)
-    else:
+    else:  # one sheet per year, e.g. a sheet named "2023" or "Batch 2023-27"
         sheet = df["_Source_Sheet"].iloc[0] if "_Source_Sheet" in df.columns and len(df) else ""
         df["Batch_Year"] = parse_batch_year(sheet)
     return df
@@ -1050,7 +1038,7 @@ def normalise_student_columns(df: pd.DataFrame) -> pd.DataFrame:
         if match is not None:
             found[match] = target
     if not {"Membership Status", "Face Registration Status"}.issubset(found.values()):
-        return df
+        return df  # not a student membership sheet
     df = df.rename(columns=found)
     for col, positive in [("Membership Status", "Member"), ("Face Registration Status", "Registered")]:
         v = df[col].fillna("").astype(str).str.strip()
@@ -1114,10 +1102,7 @@ def student_breakdown_chart(df: pd.DataFrame, by: str, title: str, key: str) -> 
         if by not in df.columns or (df[by] == "Not specified").all():
             st.info(f"No {title.lower()} details found in the student sheet.")
             return
-        g = summarise_students(df, by)
-        if by == "_With_School":
-            g = g.sort_values(by)
-        count_bars(g, by, key)
+        count_bars(summarise_students(df, by), by, key)
 
 
 def count_bars(g: pd.DataFrame, by: str, key: str, has_face: bool = True) -> None:
@@ -1137,44 +1122,23 @@ def count_bars(g: pd.DataFrame, by: str, key: str, has_face: bool = True) -> Non
     show_chart(fig, key)
 
 
-def program_column(df: pd.DataFrame) -> tuple:
-    """Use 'Programgroup' instead of 'Program'."""
-    if "Programgroup" in df.columns and (df["Programgroup"].fillna("Not specified") != "Not specified").any():
-        return "Programgroup", "Programgroup"
-    return None, "Programgroup"
-
-
-def with_school(df: pd.DataFrame, col: str, sep: str = " — ") -> pd.DataFrame:
-    """Add '_With_School': the Programgroup together with the school it belongs to."""
-    name = df[col].fillna("Not specified").astype(str)
-    school = df["School_Name"].fillna("Not specified").astype(str)
-    return df.assign(_With_School=(school + sep + name).where(school != "Not specified", name))
-
-
 def student_year_matrix(df: pd.DataFrame) -> None:
-    """Year against Programgroup or school, for one measure at a time, with totals in the labels."""
+    """Year against program or school, for one measure at a time, with totals in the labels."""
     with st.container(border=True):
-        panel_header("Year-wise cross view", "Choose a measure and compare years across Programgroup (with their school) or schools")
-        group_col, group_label = program_column(df)
-        dims = {label: col for label, col in [(group_label, group_col), ("School", "School_Name"), ("Degree", "Degree")]
+        panel_header("Year-wise cross view", "Choose a measure and compare years across programs or schools")
+        dims = {label: col for label, col in [("Program", "Program"), ("School", "School_Name"), ("Degree", "Degree")]
                 if col in df.columns and (df[col] != "Not specified").any()}
         if not dims or "Batch_Year" not in df.columns:
-            st.info("Year and Programgroup / school details are needed for this view.")
+            st.info("Year and program / school details are needed for this view.")
             return
         c1, c2 = st.columns(2)
         dim = c1.radio("Compare by", list(dims), horizontal=True, key="st_matrix_dim")
         measure = c2.radio("Measure", [m[1] for m in STUDENT_MEASURES], horizontal=True, key="st_matrix_measure")
         value = next(m[0] for m in STUDENT_MEASURES if m[1] == measure)
-        row_col = dims[dim]
-        data = df.assign(**{row_col: df[row_col].fillna("Not specified")})
-        if row_col == group_col:
-            data, row_col = with_school(data, row_col), "_With_School"
-        g = summarise_students(data, [row_col, "Batch_Year"])
-        table = g.pivot_table(index=row_col, columns="Batch_Year", values=value, aggfunc="sum", fill_value=0)
-        if row_col == "_With_School":
-            table = table.loc[sorted(table.index), sorted(table.columns)]
-        else:
-            table = table.loc[table.sum(axis=1).sort_values(ascending=False).index, sorted(table.columns)]
+        g = summarise_students(df.assign(**{dims[dim]: df[dims[dim]].fillna("Not specified")}),
+                               [dims[dim], "Batch_Year"])
+        table = g.pivot_table(index=dims[dim], columns="Batch_Year", values=value, aggfunc="sum", fill_value=0)
+        table = table.loc[table.sum(axis=1).sort_values(ascending=False).index, sorted(table.columns)]
         ylab = [f"{i}  (total {t:,.0f})" for i, t in zip(table.index, table.sum(axis=1))]
         xlab = [f"{c}<br>total {t:,.0f}" for c, t in zip(table.columns, table.sum(axis=0))]
         fig = go.Figure(
@@ -1268,33 +1232,33 @@ def membership_program_view(df: pd.DataFrame) -> None:
     face = _has_face(df)
     span = len(_summary_heads(face)) + 2
     with st.container(border=True):
-        panel_header("Programgroup-wise summary", "Grouped by school, with school totals and a grand total")
+        panel_header("Program-wise summary", "Grouped by school, with school totals and a grand total")
         body = []
         for school in df.sort_values("_Order")["School_Name"].unique():
             part = df[df["School_Name"] == school]
             body.append(f'<tr class="m-school"><td colspan="{span}" style="background:{school_color(school)};text-align:center">'
                         f'{html.escape(school)}</td></tr>')
-            levels = part.groupby("Programgroup")["Level"].first()
-            for prog_group, v in _totals(part, "Programgroup").iterrows():
-                body.append(_row(prog_group, f"<td>{html.escape(levels[prog_group])}</td>{_summary_cells(v, face)}"))
+            levels = part.groupby("Program")["Level"].first()
+            for program, v in _totals(part, "Program").iterrows():
+                body.append(_row(program, f"<td>{html.escape(levels[program])}</td>{_summary_cells(v, face)}"))
             body.append(_row(f"Total - {school}", f"<td></td>{_summary_cells(part[MEASURE_COLS].sum(), face)}", "m-sub"))
         body.append(_row("GRAND TOTAL", f"<td></td>{_summary_cells(df[MEASURE_COLS].sum(), face)}", "m-total"))
-        _table(_head(["Programgroup", "Level"] + _summary_heads(face)), body)
+        _table(_head(["Program", "Level"] + _summary_heads(face)), body)
     schools = list(df.sort_values("_Order")["School_Name"].unique())
     with st.container(border=True):
-        panel_header("Programgroup-wise chart", "Choose a school")
+        panel_header("Program-wise chart", "Choose a school")
         school = st.selectbox("School", schools, key="mb_program_school")
-        count_bars(_totals(df[df["School_Name"] == school], "Programgroup").reset_index(), "Programgroup", "mb_program_chart", face)
+        count_bars(_totals(df[df["School_Name"] == school], "Program").reset_index(), "Program", "mb_program_chart", face)
 
 
 def membership_program_year_view(df: pd.DataFrame) -> None:
-    years = sorted(df["Batch_Year"].unique(), reverse=True)
+    years = sorted(df["Batch_Year"].unique(), reverse=True)  # newest first, as in the register
     face_on = _has_face(df)
     subheads = ["Students", "Members", "Member %"] + (["Face Reg", "Face %"] if face_on else [])
     width = len(subheads)
     with st.container(border=True):
-        panel_header("Programgroup-wise, year-wise register", "Scroll sideways to see every year")
-        top = '<tr><th rowspan="2">Programgroup</th>' + "".join(
+        panel_header("Program-wise, year-wise register", "Scroll sideways to see every year")
+        top = '<tr><th rowspan="2">Program</th>' + "".join(
             f'<th colspan="{width}" class="{"alt" if i % 2 else ""}">{html.escape(y)}</th>' for i, y in enumerate(years))
         top += f'<th colspan="{width}">TOTAL</th></tr><tr>'
         for i in range(len(years) + 1):
@@ -1316,8 +1280,8 @@ def membership_program_year_view(df: pd.DataFrame) -> None:
             part = df[df["School_Name"] == school]
             body.append(f'<tr class="m-school"><td style="background:{school_color(school)}">{html.escape(school)}</td>'
                         f'<td colspan="{width * (len(years) + 1)}" style="background:{school_color(school)}"></td></tr>')
-            for prog_group in part.sort_values("_Order")["Programgroup"].unique():
-                body.append(_row(prog_group, cells(part[part["Programgroup"] == prog_group])))
+            for program in part.sort_values("_Order")["Program"].unique():
+                body.append(_row(program, cells(part[part["Program"] == program])))
             body.append(_row(f"Total - {school}", cells(part), "m-sub"))
         body.append(_row("GRAND TOTAL", cells(df), "m-total"))
         _table(top, body)
@@ -1354,14 +1318,14 @@ def membership_school_year_view(df: pd.DataFrame) -> None:
 
 
 def membership_register_view(df: pd.DataFrame) -> None:
-    """School | Programgroup, then year columns for Students per ERP, Membership and Face Registered,
+    """School | Program, then year columns for Students per ERP, Membership and Face Registered,
     with totals and percentages (of students per ERP)."""
-    years = sorted(df["Batch_Year"].unique(), reverse=True)
+    years = sorted(df["Batch_Year"].unique(), reverse=True)  # newest first, as in the register
     blocks = [("Total_Students", "Students as per ERP"), ("Members", "Membership"),
               ("Face_Registered", "Face Registered")]
     width = len(years) + 1
     alt = lambda i: "alt" if i == 1 else ("teal" if i == 2 else "")
-    top = '<tr><th rowspan="2">School Name</th><th rowspan="2">Programgroup</th>' + "".join(
+    top = '<tr><th rowspan="2">School Name</th><th rowspan="2">Program</th>' + "".join(
         f'<th colspan="{width}" class="{alt(i)}">{title}</th>' for i, (_, title) in enumerate(blocks))
     top += '<th rowspan="2">Membership %</th><th rowspan="2">Face Reg %</th></tr><tr>' + "".join(
         "".join(f'<th class="{alt(i)}">{y}</th>' for y in years + ["Total"]) for i in range(len(blocks))) + "</tr>"
@@ -1388,20 +1352,20 @@ def membership_register_view(df: pd.DataFrame) -> None:
     body = []
     for school in df.sort_values("_Order")["School_Name"].unique():
         part = df[df["School_Name"] == school]
-        prog_groups = part.sort_values("_Order")["Programgroup"].unique()
-        school_cell = (f'<td class="m-sch" rowspan="{len(prog_groups) + 1}" style="background:{school_color(school)}">'
+        programs = part.sort_values("_Order")["Program"].unique()
+        school_cell = (f'<td class="m-sch" rowspan="{len(programs) + 1}" style="background:{school_color(school)}">'
                        f'{html.escape(school)}</td>')
-        for k, prog_group in enumerate(prog_groups):
-            sub = part[part["Programgroup"] == prog_group]
+        for k, program in enumerate(programs):
+            sub = part[part["Program"] == program]
             css = "m-phd" if sub["Level"].iloc[0] == "Ph.D." else ""
             body.append(f'<tr class="{css}">{school_cell if k == 0 else ""}'
-                        f'<td class="m-prog">{html.escape(prog_group)}</td>{cells(sub)}</tr>')
+                        f'<td class="m-prog">{html.escape(program)}</td>{cells(sub)}</tr>')
         body.append(f'<tr class="m-sub"><td class="m-prog">School total</td>{cells(part)}</tr>')
     body.append(f'<tr class="m-total"><td class="m-prog" colspan="2">GRAND TOTAL</td>{cells(df)}</tr>')
 
     with st.container(border=True):
         panel_header("Library membership details",
-                     "Grouped by Programgroup. Percentages under Membership and Face Registered are of students per ERP. "
+                     "Percentages under Membership and Face Registered are of students per ERP. "
                      "Scroll sideways to see all columns.")
         st.markdown(f'<div class="m-wrap"><table class="m-table m-reg"><thead>{top}</thead>'
                     f'<tbody>{"".join(body)}</tbody></table></div>', unsafe_allow_html=True)
@@ -1431,11 +1395,11 @@ def membership_tab(df: pd.DataFrame) -> None:
     st.write("")
     if not students and not members and not face:
         st.info("The membership sheet is loaded but has no figures yet. Enter the numbers in the Excel file in Drive.")
-    over = df.groupby(["Programgroup"])[MEASURE_COLS].sum()
+    over = df.groupby(["Program"])[MEASURE_COLS].sum()
     over = over[(over["Members"] > over["Total_Students"]) | (over["Face_Registered"] > over["Total_Students"])]
     if len(over):
         st.warning("Members (or face registrations) exceed the student count for: " + ", ".join(over.index))
-    views = ["Membership register", "Programgroup summary", "Programgroup × Year", "School summary", "School × Year", "Year summary", "Level summary"]
+    views = ["Membership register", "Program summary", "Program × Year", "School summary", "School × Year", "Year summary", "Level summary"]
     view = st.radio("Membership view", views, horizontal=True, key="mb_view", label_visibility="collapsed")
     if view == views[0]:
         membership_register_view(df)
@@ -1655,7 +1619,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store(version: int = 13) -> dict:  # bump version when schema shape changes
+def _store(version: int = 7) -> dict:  # raise the number when the loaded data changes shape
     """One copy of the prepared data, shared by every visitor. Treat the tables as read-only."""
     return {"lock": threading.Lock(), "data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None, "busy": False}
@@ -1801,23 +1765,18 @@ def build_summary_workbook(data, cycle_col: str, periods: list) -> bytes:
             if "Batch_Year" in stu.columns:
                 summarise_students(stu, "Batch_Year").sort_values("Batch_Year").to_excel(
                     writer, index=False, sheet_name="Student_Year_Summary")
-            if "Programgroup" in stu.columns:
-                keys_ = ["School_Name", "Programgroup"]
-                summarise_students(stu.fillna({c: "Not specified" for c in keys_}), keys_).sort_values(keys_).to_excel(
-                    writer, index=False, sheet_name="Student_Programgroup")
-                summarise_students(stu.fillna({"Programgroup": "Not specified"}), "Programgroup").to_excel(
-                    writer, index=False, sheet_name="Student_Programgroup_Summary")
-            if "Degree" in stu.columns:
-                summarise_students(stu.fillna({"Degree": "Not specified"}), "Degree").to_excel(
-                    writer, index=False, sheet_name="Student_Degree_Summary")
-            detail = [c for c in ["Batch_Year", "School_Name", "Programgroup", "Degree", "Gender"] if c in stu.columns]
+            for col, sheet_name in [("Program", "Student_Program_Summary"), ("Degree", "Student_Degree_Summary")]:
+                if col in stu.columns:
+                    summarise_students(stu.fillna({col: "Not specified"}), col).to_excel(
+                        writer, index=False, sheet_name=sheet_name)
+            detail = [c for c in ["Batch_Year", "School_Name", "Program", "Degree", "Gender"] if c in stu.columns]
             summarise_students(stu.fillna({c: "Not specified" for c in detail}), detail).sort_values(detail).to_excel(
                 writer, index=False, sheet_name="Student_Detailed_Summary")
             if "Gender" in stu.columns:
                 summarise_students(stu, "Gender").to_excel(writer, index=False, sheet_name="Student_Gender_Summary")
         mb = data["membership"]
         if not mb.empty:
-            mb.sort_values(["_Order", "Batch_Year"])[["School_Name", "Programgroup", "Level", "Batch_Year"] + MEASURE_COLS].to_excel(
+            mb.sort_values(["_Order", "Batch_Year"])[["School_Name", "Program", "Level", "Batch_Year"] + MEASURE_COLS].to_excel(
                 writer, index=False, sheet_name="Membership_Details")
         if not writer.sheets:
             pd.DataFrame({"Note": ["No data available"]}).to_excel(writer, index=False, sheet_name="Empty")
@@ -1883,7 +1842,7 @@ def dashboard_page():
     for column, label, group in [("School_Name", "School / Institute", "school"),
                                  ("Patron_Category", "Patron type", "patron"),
                                  ("Gender", "Gender", "gender"),
-                                 ("Programgroup", "Programgroup", "program_group")]:
+                                 ("Program", "Program", "program")]:
         options = data["options"][column]
         if not options:
             continue
@@ -1906,7 +1865,6 @@ def dashboard_page():
         level_options = sorted(set(data["membership"]["Level"]))
         selected_levels = check_filter("Level", level_options, "level", "Applies to membership details only.")
         mb_df = filter_values(mb_df, "Level", selected_levels)
-
     # The membership register, when present, is the source for all membership figures.
     use_summary = not data["membership"].empty
     has_face = not use_summary or bool(data["membership"]["_Has_Face"].any())
@@ -1923,7 +1881,7 @@ def dashboard_page():
         ("School", picks.get("School_Name", [])),
         ("Patron", picks.get("Patron_Category", [])),
         ("Gender", picks.get("Gender", [])),
-        ("Programgroup", picks.get("Programgroup", [])),
+        ("Program", picks.get("Program", [])),
         ("Student year", selected_batches),
         ("Level", selected_levels),
     ]
@@ -2004,6 +1962,7 @@ def dashboard_page():
                         secondary_y=True,
                     )
                 style_fig(fig, 440)
+                # Bars use the lower half and the line the upper half, so their labels do not collide.
                 fig.update_yaxes(title_text="Footfall", secondary_y=False, rangemode="tozero")
                 fig.update_yaxes(title_text="Circulation", secondary_y=True, showgrid=False, rangemode="tozero")
                 if not ff_df.empty and not tr_df.empty:
@@ -2108,6 +2067,7 @@ def dashboard_page():
                 fig.update_yaxes(range=headroom(daily.values, 1.35))
                 last_day = daily.last_valid_index()
                 if last_day is not None and len(daily) > 45:
+                    # Open on the latest 45 days so every label is readable; drag the slider for more.
                     fig.update_xaxes(range=[last_day - pd.Timedelta(days=44.5), last_day + pd.Timedelta(days=0.5)])
                 show_chart(fig, "ff_daily")
 
@@ -2199,7 +2159,7 @@ def dashboard_page():
                         fig.add_bar(y=s_plot.index.astype(str), x=s_plot[c], name=c, orientation="h", marker_color=CIRC_COLORS[c],
                                     hovertemplate=f"<b>%{{y}}</b><br>{c}: %{{x:,.0f}}<extra></extra>",
                                     **bar_labels(s_plot[c], position="inside"))
-                    if labels_on():
+                    if labels_on():  # total at the end of each stacked bar
                         for school, total in s_plot["Total"].items():
                             fig.add_annotation(x=total, y=str(school), text=f"<b>{total:,.0f}</b>", showarrow=False,
                                                xanchor="left", xshift=6)
@@ -2283,7 +2243,7 @@ def dashboard_page():
                 show_chart(fig, "us_services")
 
     # =====================================================================
-    # TAB 4 — STUDENT MEMBERSHIP & FACE REGISTRATION
+    # TAB 4 — STUDENT MEMBERSHIP & FACE REGISTRATION (Charts only)
     # =====================================================================
     if view == views[4] and use_summary:
         if mb_df.empty:
@@ -2343,13 +2303,7 @@ def dashboard_page():
                     show_chart(fig, "st_school_rates")
 
             student_year_matrix(st_df)
-            group_col, group_label = program_column(st_df)
-            if group_col:
-                student_breakdown_chart(st_df, group_col, group_label, "st_program_group")
-                student_breakdown_chart(with_school(st_df, group_col), "_With_School",
-                                        f"School and {group_label.lower()}", "st_school_program_group")
-            else:
-                st.info("No Programgroup details found in the student sheet.")
+            student_breakdown_chart(st_df, "Program", "Program", "st_program")
             student_breakdown_chart(st_df, "School_Name", "School", "st_school_all")
             student_breakdown_chart(st_df, "Degree", "Degree", "st_degree_all")
             student_breakdown_chart(st_df, "Gender", "Gender", "st_gender_all")
