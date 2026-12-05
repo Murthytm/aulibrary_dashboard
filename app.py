@@ -605,7 +605,7 @@ def site_header(active: str) -> None:
     on = lambda key: ' class="active"' if key == active else ""
     st.markdown(
         f'<div class="site-header">'
-        f'<div class="site-brand">{logo_html()}<div class="site-name"><b>Central Library</b></div></div>'
+        f'<div class="site-brand">{logo_html()}<div class="site-name"><b>CENTRAL LIBRARY</b></div></div>'
         f'<div class="site-center">Library Data Portal</div>'
         f'<div class="site-nav"><a href="./" target="_self"{on("dashboard")}>Usage Dashboard</a>'
         f'<a href="admin" target="_self"{on("admin")}>Admin</a></div>'
