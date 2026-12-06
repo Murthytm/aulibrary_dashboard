@@ -1847,7 +1847,7 @@ def get_data():
                 refresh_store(store)
     elif store["signature"] is None:
         if not store["error"] or age > 30:
-            with st.spinner("Loading library data from Google Drive…"):
+            with st.spinner("Loading library data…"):
                 refresh_store(store)
     elif age > DRIVE_TTL:
         refresh_store(store)
