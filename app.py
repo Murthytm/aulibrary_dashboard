@@ -40,7 +40,7 @@ st.set_page_config(
 DEFAULT_LOGO_URL = "https://aulibrary.alliance.edu.in/web/sites/default/files/aulogonaac.png"
 DEFAULT_USAGE_APP_URL = "https://aulibrary-dashboard-circulation.streamlit.app/"
 DEFAULT_ACQUISITION_APP_URL = "https://aulibrary-dashboard-acquisition.streamlit.app/"
-DEFAULT_ERESOURCES_APP_URL = "https://aulibrary-dashboard-eresources.streamlit.app/"
+DEFAULT_ERESOURCES_APP_URL = "./eresources"
 
 # Alliance University structural accent colors (alliance.edu.in)
 AU_MAROON = "#8B1E24"
@@ -262,7 +262,7 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 /* ---------- Panels, headings & tabs ---------- */
 .panel-title {{ font-weight: 700; font-size: 1.02rem; margin: 0; }}
 .panel-sub {{ opacity: 0.72; font-size: .81rem; margin: 0 0 6px; }}
-.section-h {{ font-weight: 700; font-size: 1.12rem; margin: 18px 0 8px; }}
+.section-h {{ font-weight: 700; font-size: 1.15rem; margin: 6px 0 10px; }}
 [data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: 14px; }}
 
 /* ---------- Page scrolling; the footer sits at the very end of the page ---------- */
@@ -693,6 +693,12 @@ def _app_link(secret_key: str, env_key: str, fallback: str) -> str:
     return val if val else fallback
 
 
+def _link_target(url: str, is_self: bool) -> str:
+    if is_self or url.startswith(("./", "/")):
+        return 'target="_self"'
+    return 'target="_blank" rel="noopener noreferrer"'
+
+
 def site_header(active: str) -> None:
     usage_url = html.escape(_app_link("usage_app_url", "USAGE_APP_URL", DEFAULT_USAGE_APP_URL), quote=True)
     acq_url = html.escape(_app_link("acquisition_app_url", "ACQUISITION_APP_URL", DEFAULT_ACQUISITION_APP_URL), quote=True)
@@ -707,10 +713,10 @@ def site_header(active: str) -> None:
         f'<div class="site-brand">{logo_html()}<div class="site-name"><b>Central Library</b><span>Usage Statistics Portal</span></div></div>'
         f'<div class="site-center">Library Data Portal</div>'
         f'<div class="site-nav">'
-        f'<a href="{usage_url}" target="_self"{on("dashboard")}>Circulation</a>'
-        f'<a href="{acq_url}" target="_blank" rel="noopener noreferrer"{on("acquisition")}>Acquisition</a>'
-        f'<a href="{er_url}" target="_blank" rel="noopener noreferrer"{on("eresources")}>E-Resources</a>'
-        f'<a href="{admin_url}" target="_blank"{admin_active}>{admin_label}</a>'
+        f'<a href="{usage_url}" {_link_target(usage_url, True)}{on("dashboard")}>Usage Dashboard</a>'
+        f'<a href="{acq_url}" {_link_target(acq_url, False)}{on("acquisition")}>Acquisitions Das</a>'
+        f'<a href="{er_url}" {_link_target(er_url, False)}{on("eresources")}>E-Resources</a>'
+        f'<a href="{admin_url}" target="_self"{admin_active}>{admin_label}</a>'
         f'</div>'
         f'</div>',
         unsafe_allow_html=True,
@@ -1921,7 +1927,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store(version: int = 22) -> dict:
+def _store(version: int = 23) -> dict:
     return {"data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None}
 
@@ -2113,7 +2119,6 @@ def get_admin_password() -> str:
 # 6. PUBLIC DASHBOARD
 # =====================================================================
 def dashboard_page():
-   
     site_header("dashboard")
     data = get_data()
     if not data:
@@ -2194,6 +2199,8 @@ def dashboard_page():
         ("Level", selected_levels),
     ]
     render_sticky_filter_bar(st.empty(), active_filters)
+
+    section_header("Circulation Dashboard")
 
     if use_summary:
         student_total, member_total, face_total = (
