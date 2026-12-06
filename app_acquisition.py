@@ -36,6 +36,9 @@ st.set_page_config(
 )
 
 DEFAULT_LOGO_URL = "https://aulibrary.alliance.edu.in/web/sites/default/files/aulogonaac.png"
+DEFAULT_USAGE_APP_URL = "https://aulibrary-dashboard-circulation.streamlit.app/"
+DEFAULT_ACQUISITION_APP_URL = "./"
+DEFAULT_ERESOURCES_APP_URL = "./eresources"
 
 AU_MAROON = "#8B1E24"
 AU_NAVY = "#0F2744"
@@ -104,34 +107,34 @@ iframe[title*="streamlit"], iframe[src*="streamlit.io"] {{
     display: grid !important;
     grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    gap: 16px;
-    padding: 0 24px;
+    gap: 12px;
+    padding: 0 20px;
     margin: 0 !important;
     background-color: var(--background-color);
     border-bottom: 3px solid {AU_GOLD};
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
 }}
-.site-brand {{ display: flex; align-items: center; gap: 14px; min-width: 0; justify-self: start; }}
+.site-brand {{ display: flex; align-items: center; gap: 12px; min-width: 0; justify-self: start; }}
 .site-logo {{ display: flex; align-items: center; }}
-.site-logo img {{ max-height: 50px; max-width: 260px; width: auto; object-fit: contain; display: block; }}
-.site-name {{ border-left: 1px solid rgba(128, 128, 128, 0.3); padding-left: 14px; min-width: 0; }}
-.site-name b {{ display: block; font-size: 1.05rem; line-height: 1.25; }}
-.site-name span {{ display: block; opacity: 0.72; font-size: .78rem; }}
+.site-logo img {{ max-height: 48px; max-width: 220px; width: auto; object-fit: contain; display: block; }}
+.site-name {{ border-left: 1px solid rgba(128, 128, 128, 0.3); padding-left: 12px; min-width: 0; }}
+.site-name b {{ display: block; font-size: 1.02rem; line-height: 1.2; }}
+.site-name span {{ display: block; opacity: 0.72; font-size: .75rem; }}
 
 .site-center {{
     justify-self: center;
     text-align: center;
     font-weight: 700;
-    font-size: 1.15rem;
+    font-size: 1.08rem;
     letter-spacing: 0.01em;
     white-space: nowrap;
 }}
 
-.site-nav {{ display: flex; gap: 8px; flex: 0 0 auto; justify-self: end; }}
+.site-nav {{ display: flex; gap: 6px; flex: 0 0 auto; justify-self: end; flex-wrap: nowrap; }}
 .site-nav a, .site-nav a:visited {{
     color: inherit !important; text-decoration: none !important; font-weight: 600;
-    font-size: .88rem; padding: 8px 15px; border-radius: 8px;
-    border: 1px solid transparent;
+    font-size: .82rem; padding: 7px 11px; border-radius: 8px;
+    border: 1px solid transparent; white-space: nowrap;
 }}
 .site-nav a:hover {{
     background: rgba(128, 128, 128, 0.12);
@@ -334,16 +337,16 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 [data-testid="stMain"] .stRadio [role="radiogroup"] label:has(input:checked) {{ border-color: {AU_MAROON}; background: rgba(139, 30, 36, 0.14); font-weight: 600; }}
 [data-stale="true"] {{ opacity: 1 !important; transition: none !important; }}
 
-@media (max-width: 960px) {{
+@media (max-width: 1120px) {{
     .site-header {{ display: flex !important; justify-content: space-between; padding: 0 14px; gap: 8px; }}
-    .site-center {{ font-size: .95rem; }}
+    .site-center {{ display: none; }}
 }}
 
 @media (max-width: 767px) {{
-    .site-header {{ padding: 0 12px; gap: 8px; }}
-    .site-name, .site-center {{ display: none; }}
-    .site-logo img {{ max-width: 170px; max-height: 44px; }}
-    .site-nav a {{ padding: 7px 9px; font-size: .78rem; }}
+    .site-header {{ padding: 0 12px; gap: 6px; }}
+    .site-name {{ display: none; }}
+    .site-logo img {{ max-width: 140px; max-height: 40px; }}
+    .site-nav a {{ padding: 6px 8px; font-size: .74rem; }}
     [data-testid="stAppViewContainer"] {{ flex-direction: column !important; overflow-y: auto !important; }}
     [data-testid="stMain"] {{ height: auto !important; flex: 0 0 auto !important; overflow: visible !important; }}
     .block-container, [data-testid="stMainBlockContainer"] {{ padding-left: {PAGE_PAD} !important; min-height: 0 !important; }}
@@ -382,7 +385,6 @@ def n(x) -> str:
 
 
 def fmt_inr(val: float, decimals: int = 0) -> str:
-    """Indian Rupee (₹) with Indian comma grouping (e.g. ₹12,34,567)."""
     if val is None or pd.isna(val):
         return "—"
     num = float(val)
@@ -509,7 +511,7 @@ LABEL_SIZE = 12
 
 
 def labels_on() -> bool:
-    return st.session_state.get("show_labels", True)
+    return st.session_state.get("acq_show_labels", True)
 
 
 def fmt_labels(values, prefix: str = "", suffix: str = "", decimals: int = 0) -> list:
@@ -688,14 +690,36 @@ def logo_html(css_class: str = "site-logo") -> str:
     return f'<div class="{css_class}"><img src="{uri}" alt="Alliance University NAAC A+ Logo"></div>'
 
 
+def _app_link(secret_key: str, env_key: str, fallback: str) -> str:
+    val = str(_secret(secret_key, "") or os.environ.get(env_key, "") or "").strip()
+    return val if val else fallback
+
+
+def _link_target(url: str, is_self: bool) -> str:
+    if is_self or url.startswith(("./", "/")):
+        return 'target="_self"'
+    return 'target="_blank" rel="noopener noreferrer"'
+
+
 def site_header(active: str) -> None:
+    usage_url = html.escape(_app_link("usage_app_url", "USAGE_APP_URL", DEFAULT_USAGE_APP_URL), quote=True)
+    acq_url = html.escape(_app_link("acquisition_app_url", "ACQUISITION_APP_URL", DEFAULT_ACQUISITION_APP_URL), quote=True)
+    er_url = html.escape(_app_link("eresources_app_url", "ERESOURCES_APP_URL", DEFAULT_ERESOURCES_APP_URL), quote=True)
+    admin_url = "./admin" if active != "admin" else "./"
+    admin_label = "Admin" if active != "admin" else "Dashboard"
+    admin_active = ' class="active"' if active == "admin" else ""
     on = lambda key: ' class="active"' if key == active else ""
+
     st.markdown(
         f'<div class="site-header">'
         f'<div class="site-brand">{logo_html()}<div class="site-name"><b>Central Library</b><span>Acquisitions Portal</span></div></div>'
-        f'<div class="site-center">Library Acquisitions Portal</div>'
-        f'<div class="site-nav"><a href="./" target="_self"{on("dashboard")}>Acquisitions Dashboard</a>'
-        f'<a href="admin" target="_self"{on("admin")}>Admin</a></div>'
+        f'<div class="site-center">Library Data Portal</div>'
+        f'<div class="site-nav">'
+        f'<a href="{usage_url}" {_link_target(usage_url, False)}{on("usage")}>Usage Dashboard</a>'
+        f'<a href="{acq_url}" {_link_target(acq_url, True)}{on("acquisition")}>Acquisitions Das</a>'
+        f'<a href="{er_url}" {_link_target(er_url, False)}{on("eresources")}>E-Resources</a>'
+        f'<a href="{admin_url}" target="_self"{admin_active}>{admin_label}</a>'
+        f'</div>'
         f'</div>',
         unsafe_allow_html=True,
     )
@@ -812,7 +836,6 @@ def normalise_acquisition_df(df: pd.DataFrame) -> pd.DataFrame | None:
     has_acq_signal = any(k in col_lookup for k in (
         EXPENDITURE_KEYS + QUANTITY_KEYS + ("vendor", "vendorname", "supplier", "publisher", "publishername", "casetype", "itemtype", "acquisitiondate", "podate")
     ))
-    # Exclude student membership, footfall, circulation, or raw online usage sheets
     has_student_cols = {"membershipstatus", "faceregistrationstatus"}.issubset(col_lookup.keys())
     has_footfall_cols = {"footfall", "date"}.issubset(col_lookup.keys()) and "schoolname" in col_lookup
     has_circ_cols = {"checkout", "checkin", "renewal"}.issubset(col_lookup.keys())
@@ -823,10 +846,7 @@ def normalise_acquisition_df(df: pd.DataFrame) -> pd.DataFrame | None:
     for target, aliases in ACQ_ALIASES.items():
         if target not in out.columns:
             match = next((col_lookup[a] for a in aliases if a in col_lookup), None)
-            if match:
-                out[target] = _clean_col(out[match])
-            else:
-                out[target] = "Not specified"
+            out[target] = _clean_col(out[match]) if match else "Not specified"
         else:
             out[target] = _clean_col(out[target])
 
@@ -838,11 +858,7 @@ def normalise_acquisition_df(df: pd.DataFrame) -> pd.DataFrame | None:
     out["Items_Count"] = _parse_numeric_series(out[qty_col]) if qty_col else 1.0
     if qty_col is None:
         out["Items_Count"] = 1.0
-
-    if date_col:
-        out["Date"] = pd.to_datetime(out[date_col], errors="coerce")
-    else:
-        out["Date"] = pd.NaT
+    out["Date"] = pd.to_datetime(out[date_col], errors="coerce") if date_col else pd.NaT
 
     return out
 
@@ -922,7 +938,6 @@ def enrich_acquisition_periods(df: pd.DataFrame) -> pd.DataFrame:
         out.loc[has_dates, "Academic_Year"] = ay_start.astype(str) + "-" + ((ay_start + 1) % 100).astype(str).str.zfill(2)
         out.loc[has_dates, "MonthName"] = d_sub.dt.strftime("%b")
 
-    # Fallback to _Source_Sheet or _Source_File year if dates are missing
     for idx in out.index[~has_dates]:
         src_hint = f"{out.at[idx, '_Source_Sheet']} {out.at[idx, '_Source_File']}"
         m_ay = re.search(r"(20\d{2}\s*[-–]\s*\d{2,4})", src_hint)
@@ -974,12 +989,6 @@ def check_filter(label: str, options: list, group: str, note: str = "") -> list:
 DATA_DIR = Path(os.environ.get("LIBRARY_DATA_DIR", "library_data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 ALLOWED_EXT = (".xlsx", ".xls")
-
-try:
-    from zoneinfo import ZoneInfo
-    IST = ZoneInfo("Asia/Kolkata")
-except Exception:
-    IST = None
 
 
 class DiskFile:
@@ -1150,7 +1159,7 @@ def prepare_acq_data(parsed: dict) -> dict:
 
 
 @st.cache_resource
-def _acq_store(scope: str = "acquisition_shared_drive", version: int = 1) -> dict:
+def _acq_store(scope: str = "acquisition_shared_drive", version: int = 2) -> dict:
     return {"data": None, "signature": None, "files": [], "checked": 0.0, "error": None}
 
 
@@ -1275,7 +1284,7 @@ def get_admin_password() -> str:
 # 5. ACQUISITIONS DASHBOARD
 # =====================================================================
 def dashboard_page():
-    site_header("dashboard")
+    site_header("acquisition")
     payload = get_acq_data()
     if not payload or payload["df"].empty:
         st.info("No acquisition records found yet in the connected Google Drive folder. Upload or refresh acquisition Excel workbooks in Admin.")
