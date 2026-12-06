@@ -1194,7 +1194,7 @@ def get_acq_data():
                 refresh_acq_store(store)
     elif store["signature"] is None:
         if not store["error"] or age > 30:
-            with st.spinner("Loading acquisition data from Google Drive…"):
+            with st.spinner("Loading acquisition data from Source…"):
                 refresh_acq_store(store)
     elif age > DRIVE_TTL:
         refresh_acq_store(store)
