@@ -293,7 +293,7 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 .m-wrap {{ overflow: auto; max-height: 620px; border: 1px solid rgba(128,128,128,.35); border-radius: 10px; margin-bottom: 10px; }}
 .m-wrap-full {{ overflow: visible !important; max-height: none !important; width: 100% !important; border: 1px solid rgba(128,128,128,.35); border-radius: 10px; margin-bottom: 12px; }}
 table.m-table {{ border-collapse: separate; border-spacing: 0; width: 100%; font-size: .84rem; margin: 0; }}
-table.m-table-full {{ border-collapse: collapse; width: 100%; table-layout: auto; font-size: .74rem; margin: 0; }}
+table.m-table-full {{ border-collapse: collapse; width: 100%; table-layout: fixed; font-size: .71rem; margin: 0; }}
 .m-table th, .m-table td {{ border: 0; border-right: 1px solid rgba(128,128,128,.3); border-bottom: 1px solid rgba(128,128,128,.3); padding: 6px 10px; text-align: right; white-space: nowrap; }}
 .m-table th {{ background: {AU_NAVY}; color: #fff; text-align: center; font-weight: 600; position: sticky; top: 0; z-index: 2; }}
 .m-table thead tr:first-child th {{ height: 34px; box-sizing: border-box; }}
@@ -305,13 +305,15 @@ table.m-table-full {{ border-collapse: collapse; width: 100%; table-layout: auto
 .m-table.m-reg td:first-child {{ min-width: 0; }}
 .m-table.m-reg td.m-prog {{ text-align: left; white-space: normal; min-width: 220px; }}
 .m-table.m-reg td.m-sch {{ text-align: center; vertical-align: middle; white-space: normal; min-width: 130px; max-width: 160px; font-weight: 700; text-transform: uppercase; color: #111; }}
-.m-table-full th, .m-table-full td {{ border: 1px solid rgba(128,128,128,.3); padding: 4px 5px; text-align: right; white-space: normal; word-break: break-word; }}
-.m-table-full th {{ background: {AU_NAVY}; color: #fff; text-align: center; font-weight: 600; }}
+.m-table-full th, .m-table-full td {{ border: 1px solid rgba(128,128,128,.3); padding: 4px 3px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+.m-table-full th {{ background: {AU_NAVY}; color: #fff; text-align: center; font-weight: 600; white-space: normal; }}
 .m-table-full th.alt {{ background: {AU_MAROON}; }}
 .m-table-full th.teal {{ background: #0B7285; }}
-.m-table-full td.m-prog {{ text-align: left; }}
-.m-table-full td.m-tcol {{ border-right: 2px solid rgba(128,128,128,.6); }}
-.m-table-full tr.m-total td {{ font-weight: 700; background: {AU_NAVY}; color: #fff; }}
+.m-table-full th.m-col-school, .m-table-full td.m-col-school {{ width: 13%; text-align: left; white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }}
+.m-table-full th.m-col-prog, .m-table-full td.m-col-prog {{ width: 14%; text-align: left; white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }}
+.m-table-full th.m-col-course, .m-table-full td.m-col-course {{ width: 17%; max-width: 190px; text-align: left; white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }}
+.m-table-full td.m-tcol {{ border-right: 2px solid rgba(128,128,128,.65); font-weight: 700; }}
+.m-table-full tr.m-total td {{ font-weight: 700; background: {AU_NAVY}; color: #fff; white-space: normal; overflow: visible; text-overflow: clip; }}
 .m-table .m-pct {{ display: block; font-size: .72rem; opacity: .75; }}
 .m-table td.m-tcol {{ border-right: 2px solid rgba(128,128,128,.6); }}
 .m-table tr.m-phd td {{ background: rgba(255,192,0,.14); }}
@@ -1253,13 +1255,22 @@ def student_pivot_table_view(df: pd.DataFrame) -> None:
             ("Face Registration", "Face Reg", "teal"),
         ]
         width = len(years) + 1
+        num_cols = len(val_cols) * width
+        remaining_pct = max(36.0, 100.0 - 44.0)
+        sub_col_pct = remaining_pct / max(1, num_cols)
 
         top = (
-            '<tr><th rowspan="2">school_name</th><th rowspan="2">program name</th><th rowspan="2">course name</th>'
+            '<tr>'
+            '<th rowspan="2" class="m-col-school">school_name</th>'
+            '<th rowspan="2" class="m-col-prog">program name</th>'
+            '<th rowspan="2" class="m-col-course">course name</th>'
             + "".join(f'<th colspan="{width}" class="{cls}">{html.escape(label)}</th>' for _, label, cls in val_cols)
             + "</tr><tr>"
             + "".join(
-                "".join(f'<th class="{cls}">{html.escape(y)}</th>' for y in years + ["Total"])
+                "".join(
+                    f'<th class="{cls}" style="width:{sub_col_pct:.2f}%">{html.escape(y)}</th>'
+                    for y in years + ["Total"]
+                )
                 for _, _, cls in val_cols
             )
             + "</tr>"
@@ -1274,12 +1285,12 @@ def student_pivot_table_view(df: pd.DataFrame) -> None:
                     v = int(grouped.loc[(sch, prog, crs, y), metric]) if (sch, prog, crs, y) in grouped.index else 0
                     row_total += v
                     cells_html.append(f"<td>{f'{v:,}' if v else '-'}</td>")
-                cells_html.append(f'<td class="m-tcol"><b>{f"{row_total:,}" if row_total else "-"}</b></td>')
+                cells_html.append(f'<td class="m-tcol">{f"{row_total:,}" if row_total else "-"}</td>')
             body.append(
                 f"<tr>"
-                f'<td style="text-align:left">{html.escape(sch)}</td>'
-                f'<td class="m-prog">{html.escape(prog)}</td>'
-                f'<td class="m-prog">{html.escape(crs)}</td>'
+                f'<td class="m-col-school">{html.escape(sch)}</td>'
+                f'<td class="m-col-prog">{html.escape(prog)}</td>'
+                f'<td class="m-col-course">{html.escape(crs)}</td>'
                 f'{"".join(cells_html)}'
                 f"</tr>"
             )
@@ -1294,7 +1305,7 @@ def student_pivot_table_view(df: pd.DataFrame) -> None:
             grand_cells.append(f'<td class="m-tcol">{f"{g_tot:,}" if g_tot else "-"}</td>')
 
         body.append(
-            f'<tr class="m-total"><td style="text-align:left" colspan="3">GRAND TOTAL</td>{"".join(grand_cells)}</tr>'
+            f'<tr class="m-total"><td class="m-col-school" colspan="3">GRAND TOTAL</td>{"".join(grand_cells)}</tr>'
         )
 
         st.markdown(
@@ -1819,7 +1830,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store(version: int = 19) -> dict:
+def _store(version: int = 20) -> dict:
     return {"data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None}
 
