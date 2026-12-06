@@ -710,7 +710,7 @@ def site_header(active: str) -> None:
 
     st.markdown(
         f'<div class="site-header">'
-        f'<div class="site-brand">{logo_html()}<div class="site-name"><b>Central Library</b><span>Usage Statistics Portal</span></div></div>'
+        f'<div class="site-brand">{logo_html()}<div class="site-name"><b>CENTRAL LIBRARY</b></div></div>'
         f'<div class="site-center">Library Data Portal</div>'
         f'<div class="site-nav">'
         f'<a href="{usage_url}" {_link_target(usage_url, True)}{on("dashboard")}>Circulation</a>'
