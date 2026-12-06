@@ -38,7 +38,7 @@ st.set_page_config(
 DEFAULT_LOGO_URL = "https://aulibrary.alliance.edu.in/web/sites/default/files/aulogonaac.png"
 DEFAULT_USAGE_APP_URL = "https://aulibrary-dashboard-circulation.streamlit.app/"
 DEFAULT_ACQUISITION_APP_URL = "./"
-DEFAULT_ERESOURCES_APP_URL = "./eresources"
+DEFAULT_ERESOURCES_APP_URL = "https://aulibrary-dashboard-eresources.streamlit.app/"
 
 AU_MAROON = "#8B1E24"
 AU_NAVY = "#0F2744"
