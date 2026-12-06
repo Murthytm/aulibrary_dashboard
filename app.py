@@ -2225,7 +2225,7 @@ def dashboard_page():
     )
     st.write("")
 
-    views = ["Overview", "Footfall", "Circulation", "Online vs. Physical Usage", "Membership & Face Reg"]
+    views = ["Overview", "Footfall", "Transactions", "Online vs. Physical Usage", "Membership & Face Reg"]
     view = st.radio("View", views, horizontal=True, key="view", label_visibility="collapsed")
 
     # =====================================================================
