@@ -2,9 +2,10 @@
 Alliance University Central Library — Usage Statistics Dashboard
 Brand design aligned with alliance.edu.in, Google Jost font family,
 transparent header logo, 3-zone sticky top navigation bar
-(Logo + Central Library | Library Data Portal | Usage Dashboard & Admin),
+(Logo + Central Library | Library Data Portal | Usage Dashboard, Acquisitions Das, E-Resources & Admin),
 flush left filter panel, sticky Applied filters bar, chart-only public dashboard,
-native Light/Dark theme support, and recursive Google Drive sync.
+native Light/Dark theme support, recursive Google Drive sync,
+hidden Streamlit account/hosted-with chrome, and floating Page Up button.
 
 Requires: streamlit>=1.36, plotly>=5.20, pandas>=2.2, openpyxl, Pillow
 Recommended: python-calamine (much faster Excel loading)
@@ -37,6 +38,9 @@ st.set_page_config(
 )
 
 DEFAULT_LOGO_URL = "https://aulibrary.alliance.edu.in/web/sites/default/files/aulogonaac.png"
+DEFAULT_USAGE_APP_URL = "https://aulibrary-dashboard-circulation.streamlit.app/"
+DEFAULT_ACQUISITION_APP_URL = "https://aulibrary-dashboard-acquisition.streamlit.app/"
+DEFAULT_ERESOURCES_APP_URL = "./eresources"
 
 # Alliance University structural accent colors (alliance.edu.in)
 AU_MAROON = "#8B1E24"
@@ -80,13 +84,22 @@ body *:not([data-testid="stIconMaterial"]):not([class*="material-symbols"]):not(
     overflow: visible !important;
 }}
 
-/* ---------- Hide Streamlit chrome ---------- */
-#MainMenu, footer, header [data-testid="stToolbar"], [data-testid="stToolbar"],
-[data-testid="stDecoration"], [data-testid="stStatusWidget"], [data-testid="stAppDeployButton"],
-.stDeployButton, [data-testid="manage-app-button"], [class*="viewerBadge"], [class*="_profileContainer"],
-[class*="StyledThemeBadge"], a[href*="streamlit.io/cloud"], iframe[title*="streamlit_badge"],
-[data-testid="stHeader"] {{
-    display: none !important; visibility: hidden !important; height: 0 !important;
+/* ---------- Hide Streamlit account, toolbar & "Hosted with" chrome ---------- */
+#MainMenu, footer, header,
+[data-testid="stHeader"],
+header [data-testid="stToolbar"], [data-testid="stToolbar"],
+[data-testid="stDecoration"], [data-testid="stStatusWidget"],
+[data-testid="stAppDeployButton"], .stDeployButton,
+[data-testid="manage-app-button"],
+[class*="viewerBadge"], [class*="_profileContainer"], [class*="profileContainer"],
+[class*="StyledThemeBadge"], [class*="streamlit-cloud"],
+a[href*="streamlit.io"], a[href*="share.streamlit.io"],
+iframe[title*="streamlit"], iframe[src*="streamlit.io"] {{
+    display: none !important;
+    visibility: hidden !important;
+    height: 0 !important;
+    width: 0 !important;
+    pointer-events: none !important;
 }}
 
 /* ---------- Always-visible sticky top navigation header (Left | Center | Right) ---------- */
@@ -100,34 +113,34 @@ body *:not([data-testid="stIconMaterial"]):not([class*="material-symbols"]):not(
     display: grid !important;
     grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    gap: 16px;
-    padding: 0 24px;
+    gap: 12px;
+    padding: 0 20px;
     margin: 0 !important;
     background-color: var(--background-color);
     border-bottom: 3px solid {AU_GOLD};
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
 }}
-.site-brand {{ display: flex; align-items: center; gap: 14px; min-width: 0; justify-self: start; }}
+.site-brand {{ display: flex; align-items: center; gap: 12px; min-width: 0; justify-self: start; }}
 .site-logo {{ display: flex; align-items: center; }}
-.site-logo img {{ max-height: 50px; max-width: 260px; width: auto; object-fit: contain; display: block; }}
-.site-name {{ border-left: 1px solid rgba(128, 128, 128, 0.3); padding-left: 14px; min-width: 0; }}
-.site-name b {{ display: block; font-size: 1.05rem; line-height: 1.25; }}
-.site-name span {{ display: block; opacity: 0.72; font-size: .78rem; }}
+.site-logo img {{ max-height: 48px; max-width: 220px; width: auto; object-fit: contain; display: block; }}
+.site-name {{ border-left: 1px solid rgba(128, 128, 128, 0.3); padding-left: 12px; min-width: 0; }}
+.site-name b {{ display: block; font-size: 1.02rem; line-height: 1.2; }}
+.site-name span {{ display: block; opacity: 0.72; font-size: .75rem; }}
 
 .site-center {{
     justify-self: center;
     text-align: center;
     font-weight: 700;
-    font-size: 1.15rem;
+    font-size: 1.08rem;
     letter-spacing: 0.01em;
     white-space: nowrap;
 }}
 
-.site-nav {{ display: flex; gap: 8px; flex: 0 0 auto; justify-self: end; }}
+.site-nav {{ display: flex; gap: 6px; flex: 0 0 auto; justify-self: end; flex-wrap: nowrap; }}
 .site-nav a, .site-nav a:visited {{
     color: inherit !important; text-decoration: none !important; font-weight: 600;
-    font-size: .88rem; padding: 8px 15px; border-radius: 8px;
-    border: 1px solid transparent;
+    font-size: .82rem; padding: 7px 11px; border-radius: 8px;
+    border: 1px solid transparent; white-space: nowrap;
 }}
 .site-nav a:hover {{
     background: rgba(128, 128, 128, 0.12);
@@ -289,6 +302,35 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 }}
 [data-testid="stSidebarUserContent"] {{ padding-bottom: {FOOTER_SPACE}px !important; }}
 
+/* ---------- Floating Page Up button ---------- */
+#page-up-btn {{
+    position: fixed !important;
+    right: 24px !important;
+    bottom: 24px !important;
+    z-index: 999995 !important;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 10px 14px;
+    border-radius: 999px;
+    border: 2px solid {AU_GOLD};
+    background-color: {AU_MAROON};
+    color: #ffffff;
+    font-family: 'Jost', sans-serif !important;
+    font-size: .82rem;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+}}
+#page-up-btn:hover {{
+    transform: translateY(-2px);
+    background-color: {AU_NAVY};
+}}
+#page-up-btn.visible {{
+    display: inline-flex !important;
+}}
+
 /* ---------- Membership register & full-view tables (no scrollbars) ---------- */
 .m-wrap {{ overflow: auto; max-height: 620px; border: 1px solid rgba(128,128,128,.35); border-radius: 10px; margin-bottom: 10px; }}
 .m-wrap-full {{ overflow: visible !important; max-height: none !important; width: 100% !important; border: 1px solid rgba(128,128,128,.35); border-radius: 10px; margin-bottom: 12px; }}
@@ -328,16 +370,16 @@ table.m-table-full {{ border-collapse: collapse; width: 100%; table-layout: fixe
 [data-testid="stMain"] .stRadio [role="radiogroup"] label:has(input:checked) {{ border-color: {AU_MAROON}; background: rgba(139, 30, 36, 0.14); font-weight: 600; }}
 [data-stale="true"] {{ opacity: 1 !important; transition: none !important; }}
 
-@media (max-width: 960px) {{
+@media (max-width: 1120px) {{
     .site-header {{ display: flex !important; justify-content: space-between; padding: 0 14px; gap: 8px; }}
-    .site-center {{ font-size: .95rem; }}
+    .site-center {{ display: none; }}
 }}
 
 @media (max-width: 767px) {{
-    .site-header {{ padding: 0 12px; gap: 8px; }}
-    .site-name, .site-center {{ display: none; }}
-    .site-logo img {{ max-width: 170px; max-height: 44px; }}
-    .site-nav a {{ padding: 7px 9px; font-size: .78rem; }}
+    .site-header {{ padding: 0 12px; gap: 6px; }}
+    .site-name {{ display: none; }}
+    .site-logo img {{ max-width: 140px; max-height: 40px; }}
+    .site-nav a {{ padding: 6px 8px; font-size: .74rem; }}
     [data-testid="stAppViewContainer"] {{ flex-direction: column !important; overflow-y: auto !important; }}
     [data-testid="stMain"] {{ height: auto !important; flex: 0 0 auto !important; overflow: visible !important; }}
     .block-container, [data-testid="stMainBlockContainer"] {{ padding-left: {PAGE_PAD} !important; min-height: 0 !important; }}
@@ -646,15 +688,63 @@ def logo_html(css_class: str = "site-logo") -> str:
     return f'<div class="{css_class}"><img src="{uri}" alt="Alliance University NAAC A+ Logo"></div>'
 
 
+def _app_link(secret_key: str, env_key: str, fallback: str) -> str:
+    val = str(_secret(secret_key, "") or os.environ.get(env_key, "") or "").strip()
+    return val if val else fallback
+
+
 def site_header(active: str) -> None:
+    usage_url = html.escape(_app_link("usage_app_url", "USAGE_APP_URL", DEFAULT_USAGE_APP_URL), quote=True)
+    acq_url = html.escape(_app_link("acquisition_app_url", "ACQUISITION_APP_URL", DEFAULT_ACQUISITION_APP_URL), quote=True)
+    er_url = html.escape(_app_link("eresources_app_url", "ERESOURCES_APP_URL", DEFAULT_ERESOURCES_APP_URL), quote=True)
+    admin_url = "./admin" if active != "admin" else "./"
+    admin_label = "Admin" if active != "admin" else "Dashboard"
+    admin_active = ' class="active"' if active == "admin" else ""
     on = lambda key: ' class="active"' if key == active else ""
+
     st.markdown(
         f'<div class="site-header">'
         f'<div class="site-brand">{logo_html()}<div class="site-name"><b>Central Library</b><span>Usage Statistics Portal</span></div></div>'
         f'<div class="site-center">Library Data Portal</div>'
-        f'<div class="site-nav"><a href="./" target="_self"{on("dashboard")}>Usage Dashboard</a>'
-        f'<a href="admin" target="_self"{on("admin")}>Admin</a></div>'
+        f'<div class="site-nav">'
+        f'<a href="{usage_url}" target="_self"{on("dashboard")}>Usage Dashboard</a>'
+        f'<a href="{acq_url}" target="_blank" rel="noopener noreferrer"{on("acquisition")}>Acquisitions Das</a>'
+        f'<a href="{er_url}" target="_blank" rel="noopener noreferrer"{on("eresources")}>E-Resources</a>'
+        f'<a href="{admin_url}" target="_self"{admin_active}>{admin_label}</a>'
+        f'</div>'
         f'</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def page_up_button() -> None:
+    st.markdown(
+        """
+<button id="page-up-btn" type="button" title="Page Up" aria-label="Page Up">↑ Page Up</button>
+<script>
+(function() {
+  const btn = document.getElementById("page-up-btn");
+  if (!btn) return;
+  const scrollTarget = () =>
+    document.querySelector('[data-testid="stMain"]') || document.scrollingElement || document.documentElement;
+  const toggleBtn = () => {
+    const el = scrollTarget();
+    const y = (el ? el.scrollTop : 0) || window.scrollY || document.documentElement.scrollTop || 0;
+    if (y > 220) btn.classList.add("visible");
+    else btn.classList.remove("visible");
+  };
+  btn.onclick = () => {
+    const el = scrollTarget();
+    if (el && el.scrollTo) el.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const mainEl = document.querySelector('[data-testid="stMain"]');
+  if (mainEl) mainEl.addEventListener("scroll", toggleBtn, { passive: true });
+  window.addEventListener("scroll", toggleBtn, { passive: true });
+  setTimeout(toggleBtn, 150);
+})();
+</script>
+""",
         unsafe_allow_html=True,
     )
 
@@ -664,6 +754,7 @@ def site_footer() -> None:
         f'<div class="site-footer">© {datetime.now(IST).year} {html.escape(FOOTER_COPYRIGHT)}</div>',
         unsafe_allow_html=True,
     )
+    page_up_button()
 
 
 def render_sticky_filter_bar(slot, active_items: list[tuple[str, list[str]]]) -> None:
@@ -1830,7 +1921,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store(version: int = 20) -> dict:
+def _store(version: int = 22) -> dict:
     return {"data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None}
 
