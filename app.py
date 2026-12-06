@@ -708,8 +708,8 @@ def site_header(active: str) -> None:
         f'<div class="site-center">Library Data Portal</div>'
         f'<div class="site-nav">'
         f'<a href="{usage_url}" target="_self"{on("dashboard")}>Circulation</a>'
-        f'<a href="{acq_url}" target="_blank" rel="noopener noreferrer"{on("acquisition")}>Acquisition</a>'
-        f'<a href="{er_url}" target="_blank" rel="noopener noreferrer"{on("eresources")}>E-Resources</a>'
+        f'<a href="{acq_url}" target="_self" rel="noopener noreferrer"{on("acquisition")}>Acquisition</a>'
+        f'<a href="{er_url}" target="_self" rel="noopener noreferrer"{on("eresources")}>E-Resources</a>'
         f'<a href="{admin_url}" target="_self"{admin_active}>{admin_label}</a>'
         f'</div>'
         f'</div>',
