@@ -2113,6 +2113,23 @@ def get_admin_password() -> str:
 # 6. PUBLIC DASHBOARD
 # =====================================================================
 def dashboard_page():
+    render_sticky_filter_bar(st.empty(), active_filters)
+
+    section_header("Circulation Dashboard")
+
+    kpi_row(
+        [
+            ("Total footfall", n(ff_df["Footfall"].sum()) if not ff_df.empty else "—", "Library visits recorded", STD_BLUE),
+            ("Circulation", n(tr_df["TOTAL"].sum()) if not tr_df.empty else "—", "Issues + returns + renewals", STD_GREEN),
+            ("Online & physical usage", n(us_df["Total_Usage"].sum()) if not us_df.empty else "—", "Resource interactions", STD_ORANGE),
+            (
+                "Enrolled students",
+                n(student_total) if student_total else "—",
+                f"{member_total / student_total * 100:.1f}% are library members" if student_total else "",
+                STD_PURPLE,
+            ),
+        ]
+    )
     site_header("dashboard")
     data = get_data()
     if not data:
