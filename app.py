@@ -289,9 +289,11 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
 }}
 [data-testid="stSidebarUserContent"] {{ padding-bottom: {FOOTER_SPACE}px !important; }}
 
-/* ---------- Membership register & pivot tables ---------- */
+/* ---------- Membership register & full-view tables (no scrollbars) ---------- */
 .m-wrap {{ overflow: auto; max-height: 620px; border: 1px solid rgba(128,128,128,.35); border-radius: 10px; margin-bottom: 10px; }}
+.m-wrap-full {{ overflow: visible !important; max-height: none !important; width: 100% !important; border: 1px solid rgba(128,128,128,.35); border-radius: 10px; margin-bottom: 12px; }}
 table.m-table {{ border-collapse: separate; border-spacing: 0; width: 100%; font-size: .84rem; margin: 0; }}
+table.m-table-full {{ border-collapse: collapse; width: 100%; table-layout: auto; font-size: .74rem; margin: 0; }}
 .m-table th, .m-table td {{ border: 0; border-right: 1px solid rgba(128,128,128,.3); border-bottom: 1px solid rgba(128,128,128,.3); padding: 6px 10px; text-align: right; white-space: nowrap; }}
 .m-table th {{ background: {AU_NAVY}; color: #fff; text-align: center; font-weight: 600; position: sticky; top: 0; z-index: 2; }}
 .m-table thead tr:first-child th {{ height: 34px; box-sizing: border-box; }}
@@ -303,6 +305,13 @@ table.m-table {{ border-collapse: separate; border-spacing: 0; width: 100%; font
 .m-table.m-reg td:first-child {{ min-width: 0; }}
 .m-table.m-reg td.m-prog {{ text-align: left; white-space: normal; min-width: 220px; }}
 .m-table.m-reg td.m-sch {{ text-align: center; vertical-align: middle; white-space: normal; min-width: 130px; max-width: 160px; font-weight: 700; text-transform: uppercase; color: #111; }}
+.m-table-full th, .m-table-full td {{ border: 1px solid rgba(128,128,128,.3); padding: 4px 5px; text-align: right; white-space: normal; word-break: break-word; }}
+.m-table-full th {{ background: {AU_NAVY}; color: #fff; text-align: center; font-weight: 600; }}
+.m-table-full th.alt {{ background: {AU_MAROON}; }}
+.m-table-full th.teal {{ background: #0B7285; }}
+.m-table-full td.m-prog {{ text-align: left; }}
+.m-table-full td.m-tcol {{ border-right: 2px solid rgba(128,128,128,.6); }}
+.m-table-full tr.m-total td {{ font-weight: 700; background: {AU_NAVY}; color: #fff; }}
 .m-table .m-pct {{ display: block; font-size: .72rem; opacity: .75; }}
 .m-table td.m-tcol {{ border-right: 2px solid rgba(128,128,128,.6); }}
 .m-table tr.m-phd td {{ background: rgba(255,192,0,.14); }}
@@ -369,7 +378,6 @@ def dataframe_to_xlsx_bytes(df: pd.DataFrame, sheet_name: str = "Chart_Data") ->
 
 
 def chart_export_button(data_df: pd.DataFrame, file_stem: str, key: str, sheet_name: str = "Chart_Data") -> None:
-    """Renders compact Excel (.xlsx) and CSV (.csv) export buttons for the full chart dataset."""
     if data_df is None or data_df.empty:
         return
     clean_stem = re.sub(r"[^A-Za-z0-9_-]+", "_", file_stem).strip("_") or "chart_data"
@@ -566,7 +574,7 @@ def donut_chart(labels, values, key, center_text="", colors=None, height=340,
     on_slice = [f"{p:.1f}%" if labels_on() and p >= 5 else "" for p in shares]
     fig = go.Figure(
         go.Pie(
-            labels=legend_names, values=vals, hole=0.62, sort=False, customdata=names,
+            labels=legend_names, values=values, hole=0.62, sort=False, customdata=names,
             marker=dict(colors=colors or CAT_COLORS, line=dict(color="rgba(255,255,255,0.65)", width=1.5)),
             text=on_slice, textinfo="text", textposition="inside", insidetextorientation="horizontal",
             insidetextfont=dict(size=LABEL_SIZE, color="white"),
@@ -1168,7 +1176,7 @@ def with_school(df: pd.DataFrame, col: str, sep: str = " — ") -> pd.DataFrame:
     return df.assign(_With_School=(school + sep + name).where(school != "Not specified", name))
 
 
-def _build_student_pivot_frames(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str], list[tuple]]:
+def _build_student_pivot_frames(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str], list[tuple], pd.DataFrame]:
     work = df.copy()
     work["school_name"] = work["School_Name"].fillna("Not specified").astype(str).str.strip()
     work["program name"] = (
@@ -1230,12 +1238,12 @@ def _pivot_export_table(grouped: pd.DataFrame, years: list[str], row_keys: list[
 
 
 def student_pivot_table_view(df: pd.DataFrame) -> None:
-    """Pivot table with rows: school_name, program name, course name; columns: Year;
-    values: Total No of Students, Library Membership, Face Registration + export button."""
+    """Membership status table (rows: school_name, program name, course name; columns: Year;
+    values: Total No of Students, Library Membership, Face Registration), rendered in full with no scrollbars."""
     with st.container(border=True):
         panel_header(
-            "Pivot table: school_name, program name & course name by Year",
-            "Values: Total No of Students, Library Membership, and Face Registration across each Year",
+            "Membership status",
+            "Rows: school_name, program name, course name · Columns: Year · Values: Total No of Students, Library Membership, Face Registration",
         )
         grouped, years, row_keys, work = _build_student_pivot_frames(df)
 
@@ -1290,12 +1298,12 @@ def student_pivot_table_view(df: pd.DataFrame) -> None:
         )
 
         st.markdown(
-            f'<div class="m-wrap"><table class="m-table m-reg"><thead>{top}</thead><tbody>{"".join(body)}</tbody></table></div>',
+            f'<div class="m-wrap-full"><table class="m-table-full"><thead>{top}</thead><tbody>{"".join(body)}</tbody></table></div>',
             unsafe_allow_html=True,
         )
 
         export_piv_df = _pivot_export_table(grouped, years, row_keys, work)
-        chart_export_button(export_piv_df, "pivot_school_program_course_year", key="pivot_table_export", sheet_name="Pivot_Table")
+        chart_export_button(export_piv_df, "membership_status_pivot", key="pivot_table_export", sheet_name="Membership_Status")
 
 
 def student_year_matrix(df: pd.DataFrame) -> None:
@@ -1811,7 +1819,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store(version: int = 18) -> dict:
+def _store(version: int = 19) -> dict:
     return {"data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None}
 
@@ -1847,7 +1855,7 @@ def get_data():
                 refresh_store(store)
     elif store["signature"] is None:
         if not store["error"] or age > 30:
-            with st.spinner("Loading library data…"):
+            with st.spinner("Loading library data from Google Drive…"):
                 refresh_store(store)
     elif age > DRIVE_TTL:
         refresh_store(store)
@@ -2493,7 +2501,7 @@ def dashboard_page():
             )
             st.write("")
 
-            mb_sub_views = ["Pivot table", "Batch & adoption charts", "School & program charts"]
+            mb_sub_views = ["Membership status", "Batch & adoption charts", "School & program charts"]
             mb_sub = st.radio("Membership view", mb_sub_views, horizontal=True, key="st_sub_view", label_visibility="collapsed")
 
             if mb_sub == mb_sub_views[0]:
@@ -2666,7 +2674,6 @@ def admin_page():
                     panel_header("Google Drive connection", "Reads Excel files from Drive folder and subfolders")
                     st.markdown(
                         f"- **Status:** {'Connected' if ok else 'Problem — see error above'}\n"
-                        f"- **Folder ID:** `{GDRIVE_FOLDER_ID}`\n"
                         f"- **Service account:** `{drive_service_email()}`\n"
                         f"- **Auto-refresh:** every {DRIVE_TTL // 60} min"
                     )
