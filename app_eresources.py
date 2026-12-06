@@ -1283,7 +1283,7 @@ def dashboard_page():
     site_header("eresources")
     payload = get_er_data()
     if not payload or payload["df"].empty:
-        st.info("No database usage or e-resource expenditure records found yet in the shared Google Drive folder.")
+        st.info("No database usage or e-resource expenditure records found yet in the source.")
         st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
         return
 
