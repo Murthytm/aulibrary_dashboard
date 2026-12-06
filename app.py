@@ -2451,7 +2451,7 @@ def dashboard_page():
     # =====================================================================
     if view == views[2]:
         if tr_df.empty:
-            empty_state(data["transactions"], "circulation")
+            empty_state(data["transactions"], "Transacations")
         else:
             co, ci, re_, tot = (tr_df[c].sum() for c in ["Checkout", "Checkin", "Renewal", "TOTAL"])
             kpi_row(
