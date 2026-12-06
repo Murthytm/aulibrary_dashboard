@@ -698,6 +698,9 @@ def site_header(active: str) -> None:
     usage_url = html.escape(_app_link("usage_app_url", "USAGE_APP_URL", DEFAULT_USAGE_APP_URL), quote=True)
     acq_url = html.escape(_app_link("acquisition_app_url", "ACQUISITION_APP_URL", DEFAULT_ACQUISITION_APP_URL), quote=True)
     er_url = html.escape(_app_link("eresources_app_url", "ERESOURCES_APP_URL", DEFAULT_ERESOURCES_APP_URL), quote=True)
+    admin_url = "./admin" if active != "admin" else "./"
+    admin_label = "Admin" if active != "admin" else "Dashboard"
+    admin_active = ' class="active"' if active == "admin" else ""
     on = lambda key: ' class="active"' if key == active else ""
 
     st.markdown(
@@ -705,10 +708,10 @@ def site_header(active: str) -> None:
         f'<div class="site-brand">{logo_html()}<div class="site-name"><b>Central Library</b><span>E-Resources &amp; Usage</span></div></div>'
         f'<div class="site-center">Library Data Portal</div>'
         f'<div class="site-nav">'
-        f'<a href="{usage_url}" target="_self"{on("usage")}>Usage Dashboard</a>'
-        f'<a href="{acq_url}" target="_self"{on("acquisition")}>Acquisitions Das</a>'
+        f'<a href="{usage_url}" target="_blank" rel="noopener noreferrer"{on("usage")}>Usage Dashboard</a>'
+        f'<a href="{acq_url}" target="_blank" rel="noopener noreferrer"{on("acquisition")}>Acquisitions Das</a>'
         f'<a href="{er_url}" target="_self"{on("eresources")}>E-Resources</a>'
-        f'<a href="admin" target="_self"{on("admin")}>Admin</a>'
+        f'<a href="{admin_url}" target="_self"{admin_active}>{admin_label}</a>'
         f'</div>'
         f'</div>',
         unsafe_allow_html=True,
@@ -1147,7 +1150,7 @@ def prepare_er_data(parsed: dict) -> dict:
 
 
 @st.cache_resource
-def _er_store(scope: str = "eresources_shared_drive", version: int = 2) -> dict:
+def _er_store(scope: str = "eresources_shared_drive", version: int = 3) -> dict:
     return {"data": None, "signature": None, "files": [], "checked": 0.0, "error": None}
 
 
