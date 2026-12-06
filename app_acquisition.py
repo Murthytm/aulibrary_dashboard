@@ -1287,7 +1287,7 @@ def dashboard_page():
     site_header("acquisition")
     payload = get_acq_data()
     if not payload or payload["df"].empty:
-        st.info("No acquisition records found yet in the connected Google Drive folder. Upload or refresh acquisition Excel workbooks in Admin.")
+        st.info("No acquisition records found yet in the connected Source. Upload or refresh acquisition data in Admin.")
         st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
         return
 
