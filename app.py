@@ -2447,11 +2447,11 @@ def dashboard_page():
                 show_chart(fig, "ff_heatmap", export_df=heat.reset_index(), export_name="footfall_weekday_month_heatmap")
 
     # =====================================================================
-    # TAB 2 — CIRCULATION
+    # TAB 2 — Transactions
     # =====================================================================
     if view == views[2]:
         if tr_df.empty:
-            empty_state(data["transactions"], "Transacations")
+            empty_state(data["transactions"], "Circulation")
         else:
             co, ci, re_, tot = (tr_df[c].sum() for c in ["Checkout", "Checkin", "Renewal", "TOTAL"])
             kpi_row(
