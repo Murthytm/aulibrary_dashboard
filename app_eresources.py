@@ -1185,7 +1185,7 @@ def get_er_data():
                 refresh_er_store(store)
     elif store["signature"] is None:
         if not store["error"] or age > 30:
-            with st.spinner("Loading e-resource data from Google Drive…"):
+            with st.spinner("Loading e-resource data from Source…"):
                 refresh_er_store(store)
     elif age > DRIVE_TTL:
         refresh_er_store(store)
