@@ -4,8 +4,7 @@ Brand design aligned with alliance.edu.in, Google Jost font family,
 transparent header logo, 3-zone sticky top navigation bar
 (Logo + Central Library | Library Data Portal | Usage Dashboard & Admin),
 flush left filter panel, sticky Applied filters bar, chart-only public dashboard,
-native Light/Dark theme support, recursive Google Drive sync,
-hidden Streamlit account/hosted-with chrome, and floating Page Up button.
+native Light/Dark theme support, and recursive Google Drive sync.
 
 Requires: streamlit>=1.36, plotly>=5.20, pandas>=2.2, openpyxl, Pillow
 Recommended: python-calamine (much faster Excel loading)
@@ -81,22 +80,13 @@ body *:not([data-testid="stIconMaterial"]):not([class*="material-symbols"]):not(
     overflow: visible !important;
 }}
 
-/* ---------- Hide Streamlit account, toolbar & "Hosted with" chrome ---------- */
-#MainMenu, footer, header,
-[data-testid="stHeader"],
-header [data-testid="stToolbar"], [data-testid="stToolbar"],
-[data-testid="stDecoration"], [data-testid="stStatusWidget"],
-[data-testid="stAppDeployButton"], .stDeployButton,
-[data-testid="manage-app-button"],
-[class*="viewerBadge"], [class*="_profileContainer"], [class*="profileContainer"],
-[class*="StyledThemeBadge"], [class*="streamlit-cloud"],
-a[href*="streamlit.io"], a[href*="share.streamlit.io"],
-iframe[title*="streamlit"], iframe[src*="streamlit.io"] {{
-    display: none !important;
-    visibility: hidden !important;
-    height: 0 !important;
-    width: 0 !important;
-    pointer-events: none !important;
+/* ---------- Hide Streamlit chrome ---------- */
+#MainMenu, footer, header [data-testid="stToolbar"], [data-testid="stToolbar"],
+[data-testid="stDecoration"], [data-testid="stStatusWidget"], [data-testid="stAppDeployButton"],
+.stDeployButton, [data-testid="manage-app-button"], [class*="viewerBadge"], [class*="_profileContainer"],
+[class*="StyledThemeBadge"], a[href*="streamlit.io/cloud"], iframe[title*="streamlit_badge"],
+[data-testid="stHeader"] {{
+    display: none !important; visibility: hidden !important; height: 0 !important;
 }}
 
 /* ---------- Always-visible sticky top navigation header (Left | Center | Right) ---------- */
@@ -298,36 +288,6 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ cursor: p
     font-size: .82rem;
 }}
 [data-testid="stSidebarUserContent"] {{ padding-bottom: {FOOTER_SPACE}px !important; }}
-
-/* ---------- Floating Page Up button when scrolled down ---------- */
-#page-up-btn {{
-    position: fixed !important;
-    right: 24px !important;
-    bottom: 24px !important;
-    z-index: 999995 !important;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 10px 14px;
-    border-radius: 999px;
-    border: 2px solid {AU_GOLD};
-    background-color: {AU_MAROON};
-    color: #ffffff;
-    font-family: 'Jost', sans-serif !important;
-    font-size: .82rem;
-    font-weight: 700;
-    cursor: pointer;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
-    transition: transform 0.15s ease, opacity 0.15s ease;
-}}
-#page-up-btn:hover {{
-    transform: translateY(-2px);
-    background-color: {AU_NAVY};
-}}
-#page-up-btn.visible {{
-    display: inline-flex !important;
-}}
 
 /* ---------- Membership register & full-view tables (no scrollbars) ---------- */
 .m-wrap {{ overflow: auto; max-height: 620px; border: 1px solid rgba(128,128,128,.35); border-radius: 10px; margin-bottom: 10px; }}
@@ -699,45 +659,11 @@ def site_header(active: str) -> None:
     )
 
 
-def page_up_button() -> None:
-    """Floating Page Up button shown whenever the main view scrolls down."""
-    st.markdown(
-        """
-<button id="page-up-btn" type="button" title="Page Up" aria-label="Page Up">↑ Page Up</button>
-<script>
-(function() {
-  const btn = document.getElementById("page-up-btn");
-  if (!btn) return;
-  const scrollTarget = () =>
-    document.querySelector('[data-testid="stMain"]') || document.scrollingElement || document.documentElement;
-  const toggleBtn = () => {
-    const el = scrollTarget();
-    const y = (el ? el.scrollTop : 0) || window.scrollY || document.documentElement.scrollTop || 0;
-    if (y > 220) btn.classList.add("visible");
-    else btn.classList.remove("visible");
-  };
-  btn.onclick = () => {
-    const el = scrollTarget();
-    if (el && el.scrollTo) el.scrollTo({ top: 0, behavior: "smooth" });
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-  const mainEl = document.querySelector('[data-testid="stMain"]');
-  if (mainEl) mainEl.addEventListener("scroll", toggleBtn, { passive: true });
-  window.addEventListener("scroll", toggleBtn, { passive: true });
-  setTimeout(toggleBtn, 150);
-})();
-</script>
-""",
-        unsafe_allow_html=True,
-    )
-
-
 def site_footer() -> None:
     st.markdown(
         f'<div class="site-footer">© {datetime.now(IST).year} {html.escape(FOOTER_COPYRIGHT)}</div>',
         unsafe_allow_html=True,
     )
-    page_up_button()
 
 
 def render_sticky_filter_bar(slot, active_items: list[tuple[str, list[str]]]) -> None:
@@ -1904,7 +1830,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store(version: int = 21) -> dict:
+def _store(version: int = 20) -> dict:
     return {"data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None}
 
