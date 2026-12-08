@@ -2,7 +2,7 @@
 Alliance University Central Library — Usage Statistics Dashboard
 Brand design aligned with alliance.edu.in, Google Jost font family,
 transparent header logo, 3-zone sticky top navigation bar
-(Logo + Central Library | Library Data Portal | Circulation, Acquisition, E-Resources & Admin),
+(Logo + Central Library | Library Data Portal | Usage Dashboard, Acquisitions Das, E-Resources & Admin),
 flush left filter panel, sticky Applied filters bar, chart-only public dashboard,
 native Light/Dark theme support, recursive Google Drive sync,
 hidden Streamlit account/hosted-with chrome, and floating Page Up button.
@@ -26,7 +26,6 @@ from PIL import Image
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
-import streamlit.components.v1 as components
 
 # =====================================================================
 # 0. PAGE CONFIG, DESIGN TOKENS & NATIVE THEME CSS
@@ -694,36 +693,10 @@ def _app_link(secret_key: str, env_key: str, fallback: str) -> str:
     return val if val else fallback
 
 
-def _bind_same_tab_nav() -> None:
-    components.html(
-        """
-<script>
-(function() {
-  const doc = window.parent && window.parent.document ? window.parent.document : document;
-  if (doc.__auSameTabBound) return;
-  doc.__auSameTabBound = true;
-
-  doc.addEventListener("click", function(e) {
-    const link = e.target && e.target.closest ? e.target.closest(".site-nav a") : null;
-    if (!link) return;
-    const href = link.getAttribute("href");
-    if (!href) return;
-    if (/^https?:\\/\\//i.test(href)) {
-      e.preventDefault();
-      e.stopPropagation();
-      try {
-        window.top.location.href = href;
-      } catch (err) {
-        window.location.assign(href);
-      }
-    }
-  }, true);
-})();
-</script>
-""",
-        height=0,
-        width=0,
-    )
+def _link_target(url: str, is_self: bool) -> str:
+    if is_self or url.startswith(("./", "/")):
+        return 'target="_self"'
+    return 'target="_blank" rel="noopener noreferrer"'
 
 
 def site_header(active: str) -> None:
@@ -740,16 +713,14 @@ def site_header(active: str) -> None:
         f'<div class="site-brand">{logo_html()}<div class="site-name"><b>CENTRAL LIBRARY</b></div></div>'
         f'<div class="site-center">Library Data Portal</div>'
         f'<div class="site-nav">'
-        f'<a href="{usage_url}" target="_self"{on("dashboard")}>Circulation</a>'
-        f'<a href="{acq_url}" target="_self"{on("acquisition")}>Acquisition</a>'
-        f'<a href="{er_url}" target="_self"{on("eresources")}>E-Resources</a>'
+        f'<a href="{usage_url}" {_link_target(usage_url, True)}{on("dashboard")}>Circulation</a>'
+        f'<a href="{acq_url}" {_link_target(acq_url, False)}{on("acquisition")}>Acquisition</a>'
+        f'<a href="{er_url}" {_link_target(er_url, False)}{on("eresources")}>E-Resources</a>'
         f'<a href="{admin_url}" target="_self"{admin_active}>{admin_label}</a>'
         f'</div>'
         f'</div>',
         unsafe_allow_html=True,
     )
-    _bind_same_tab_nav()
-
 
 def page_up_button() -> None:
     st.markdown(
@@ -1955,7 +1926,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store(version: int = 24) -> dict:
+def _store(version: int = 23) -> dict:
     return {"data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None}
 
