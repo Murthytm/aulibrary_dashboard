@@ -31,7 +31,7 @@ import streamlit as st
 # 0. PAGE CONFIG, DESIGN TOKENS & NATIVE THEME CSS
 # =====================================================================
 st.set_page_config(
-    page_title="Central Library — Usage Statistics | Alliance University",
+    page_title=" — Usage Statistics | Alliance University",
     page_icon=None,
     layout="wide",
     initial_sidebar_state="expanded",
@@ -66,7 +66,7 @@ FOOTER_SPACE = 90
 SIDEBAR_W = 295
 PAGE_PAD = "clamp(.75rem, 2.2vw, 2.4rem)"
 
-FOOTER_COPYRIGHT = "Alliance University Central Library. All rights reserved."
+FOOTER_COPYRIGHT = "Alliance University . All rights reserved."
 
 st.markdown(
     f"""
@@ -693,10 +693,10 @@ def _app_link(secret_key: str, env_key: str, fallback: str) -> str:
     return val if val else fallback
 
 
-def _link_target(url: str, is_self: bool) -> str:
-    if is_self or url.startswith(("./", "/")):
+def _link_target(url: str, is_self: bool = True) -> str:
+    if url.startswith(("./", "/")):
         return 'target="_self"'
-    return 'target="_blank" rel="noopener noreferrer"'
+    return 'target="_top"'
 
 
 def site_header(active: str) -> None:
@@ -714,13 +714,14 @@ def site_header(active: str) -> None:
         f'<div class="site-center">Library Data Portal</div>'
         f'<div class="site-nav">'
         f'<a href="{usage_url}" {_link_target(usage_url, True)}{on("dashboard")}>Circulation</a>'
-        f'<a href="{acq_url}" {_link_target(acq_url, False)}{on("acquisition")}>Acquisition</a>'
-        f'<a href="{er_url}" {_link_target(er_url, False)}{on("eresources")}>E-Resources</a>'
+        f'<a href="{acq_url}" {_link_target(acq_url, True)}{on("acquisition")}>Acquisition</a>'
+        f'<a href="{er_url}" {_link_target(er_url, True)}{on("eresources")}>E-Resources</a>'
         f'<a href="{admin_url}" target="_self"{admin_active}>{admin_label}</a>'
         f'</div>'
         f'</div>',
         unsafe_allow_html=True,
     )
+
 
 def page_up_button() -> None:
     st.markdown(
