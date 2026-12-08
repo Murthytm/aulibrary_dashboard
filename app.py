@@ -688,15 +688,12 @@ def logo_html(css_class: str = "site-logo") -> str:
     return f'<div class="{css_class}"><img src="{uri}" alt="Alliance University NAAC A+ Logo"></div>'
 
 
+
+
+
 def _app_link(secret_key: str, env_key: str, fallback: str) -> str:
     val = str(_secret(secret_key, "") or os.environ.get(env_key, "") or "").strip()
     return val if val else fallback
-
-
-def _link_target(url: str, is_self: bool = True) -> str:
-    if url.startswith(("./", "/")):
-        return 'target="_self"'
-    return 'target="_top"'
 
 
 def site_header(active: str) -> None:
@@ -708,20 +705,24 @@ def site_header(active: str) -> None:
     admin_active = ' class="active"' if active == "admin" else ""
     on = lambda key: ' class="active"' if key == active else ""
 
+    ext_nav = (
+        "try { if (window.top && window.top !== window.self) { window.top.location.href = this.href; } "
+        "else { window.location.assign(this.href); } } catch(e) { window.location.assign(this.href); } return false;"
+    )
+
     st.markdown(
         f'<div class="site-header">'
         f'<div class="site-brand">{logo_html()}<div class="site-name"><b>CENTRAL LIBRARY</b></div></div>'
         f'<div class="site-center">Library Data Portal</div>'
         f'<div class="site-nav">'
-        f'<a href="{usage_url}" {_link_target(usage_url, True)}{on("dashboard")}>Circulation</a>'
-        f'<a href="{acq_url}" {_link_target(acq_url, True)}{on("acquisition")}>Acquisition</a>'
-        f'<a href="{er_url}" {_link_target(er_url, True)}{on("eresources")}>E-Resources</a>'
+        f'<a href="{usage_url}" onclick="{ext_nav}"{on("dashboard")}>Circulation</a>'
+        f'<a href="{acq_url}" onclick="{ext_nav}"{on("acquisition")}>Acquisition</a>'
+        f'<a href="{er_url}" onclick="{ext_nav}"{on("eresources")}>E-Resources</a>'
         f'<a href="{admin_url}" target="_self"{admin_active}>{admin_label}</a>'
         f'</div>'
         f'</div>',
         unsafe_allow_html=True,
     )
-
 
 def page_up_button() -> None:
     st.markdown(
