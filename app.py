@@ -693,10 +693,8 @@ def _app_link(secret_key: str, env_key: str, fallback: str) -> str:
     return val if val else fallback
 
 
-def _link_target(url: str, is_self: bool) -> str:
-    if is_self or url.startswith(("./", "/")):
-        return 'target="_self"'
-    return 'target="_blank" rel="noopener noreferrer"'
+def _link_target(url: str, is_self: bool = True) -> str:
+    return 'target="_self"'
 
 
 def site_header(active: str) -> None:
@@ -710,7 +708,7 @@ def site_header(active: str) -> None:
 
     st.markdown(
         f'<div class="site-header">'
-        f'<div class="site-brand">{logo_html()}<div class="site-name"><b>CENTRAL LIBRARY</b></div></div>'
+        f'<div class="site-brand">{logo_html()}<div class="site-name"><b>Central Library</b><span>Usage Statistics Portal</span></div></div>'
         f'<div class="site-center">Library Data Portal</div>'
         f'<div class="site-nav">'
         f'<a href="{usage_url}" {_link_target(usage_url, True)}{on("dashboard")}>Circulation</a>'
