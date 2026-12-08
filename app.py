@@ -714,8 +714,8 @@ def site_header(active: str) -> None:
         f'<div class="site-center">Library Data Portal</div>'
         f'<div class="site-nav">'
         f'<a href="{usage_url}" {_link_target(usage_url, True)}{on("dashboard")}>Circulation</a>'
-        f'<a href="{acq_url}" {_link_target(acq_url, False)}{on("acquisition")}>Acquisition</a>'
-        f'<a href="{er_url}" {_link_target(er_url, False)}{on("eresources")}>E-Resources</a>'
+        f'<a href="{acq_url}" {_link_target(acq_url, True)}{on("acquisition")}>Acquisition</a>'
+        f'<a href="{er_url}" {_link_target(er_url, True)}{on("eresources")}>E-Resources</a>'
         f'<a href="{admin_url}" target="_self"{admin_active}>{admin_label}</a>'
         f'</div>'
         f'</div>',
