@@ -693,8 +693,10 @@ def _app_link(secret_key: str, env_key: str, fallback: str) -> str:
     return val if val else fallback
 
 
-def _link_target(url: str, is_self: bool = True) -> str:
-    return 'target="_self"'
+def _link_target(url: str, is_self: bool) -> str:
+    if is_self or url.startswith(("./", "/")):
+        return 'target="_self"'
+    return 'target="_blank" rel="noopener noreferrer"'
 
 
 def site_header(active: str) -> None:
@@ -708,18 +710,17 @@ def site_header(active: str) -> None:
 
     st.markdown(
         f'<div class="site-header">'
-        f'<div class="site-brand">{logo_html()}<div class="site-name"><b>Central Library</b><span>Usage Statistics Portal</span></div></div>'
+        f'<div class="site-brand">{logo_html()}<div class="site-name"><b>CENTRAL LIBRARY</b></div></div>'
         f'<div class="site-center">Library Data Portal</div>'
         f'<div class="site-nav">'
         f'<a href="{usage_url}" {_link_target(usage_url, True)}{on("dashboard")}>Circulation</a>'
-        f'<a href="{acq_url}" {_link_target(acq_url, True)}{on("acquisition")}>Acquisition</a>'
-        f'<a href="{er_url}" {_link_target(er_url, True)}{on("eresources")}>E-Resources</a>'
+        f'<a href="{acq_url}" {_link_target(acq_url, False)}{on("acquisition")}>Acquisition</a>'
+        f'<a href="{er_url}" {_link_target(er_url, False)}{on("eresources")}>E-Resources</a>'
         f'<a href="{admin_url}" target="_self"{admin_active}>{admin_label}</a>'
         f'</div>'
         f'</div>',
         unsafe_allow_html=True,
     )
-
 
 def page_up_button() -> None:
     st.markdown(
