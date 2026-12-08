@@ -2,7 +2,7 @@
 Alliance University Central Library — Usage Statistics Dashboard
 Brand design aligned with alliance.edu.in, Google Jost font family,
 transparent header logo, 3-zone sticky top navigation bar
-(Logo + Central Library | Library Data Portal | Usage Dashboard, Acquisitions Das, E-Resources & Admin),
+(Logo + Central Library | Library Data Portal | Circulation, Acquisition, E-Resources & Admin),
 flush left filter panel, sticky Applied filters bar, chart-only public dashboard,
 native Light/Dark theme support, recursive Google Drive sync,
 hidden Streamlit account/hosted-with chrome, and floating Page Up button.
@@ -26,12 +26,13 @@ from PIL import Image
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
+import streamlit.components.v1 as components
 
 # =====================================================================
 # 0. PAGE CONFIG, DESIGN TOKENS & NATIVE THEME CSS
 # =====================================================================
 st.set_page_config(
-    page_title=" — Usage Statistics | Alliance University",
+    page_title="Central Library — Usage Statistics | Alliance University",
     page_icon=None,
     layout="wide",
     initial_sidebar_state="expanded",
@@ -66,7 +67,7 @@ FOOTER_SPACE = 90
 SIDEBAR_W = 295
 PAGE_PAD = "clamp(.75rem, 2.2vw, 2.4rem)"
 
-FOOTER_COPYRIGHT = "Alliance University . All rights reserved."
+FOOTER_COPYRIGHT = "Alliance University Central Library. All rights reserved."
 
 st.markdown(
     f"""
@@ -688,12 +689,41 @@ def logo_html(css_class: str = "site-logo") -> str:
     return f'<div class="{css_class}"><img src="{uri}" alt="Alliance University NAAC A+ Logo"></div>'
 
 
-
-
-
 def _app_link(secret_key: str, env_key: str, fallback: str) -> str:
     val = str(_secret(secret_key, "") or os.environ.get(env_key, "") or "").strip()
     return val if val else fallback
+
+
+def _bind_same_tab_nav() -> None:
+    components.html(
+        """
+<script>
+(function() {
+  const doc = window.parent && window.parent.document ? window.parent.document : document;
+  if (doc.__auSameTabBound) return;
+  doc.__auSameTabBound = true;
+
+  doc.addEventListener("click", function(e) {
+    const link = e.target && e.target.closest ? e.target.closest(".site-nav a") : null;
+    if (!link) return;
+    const href = link.getAttribute("href");
+    if (!href) return;
+    if (/^https?:\\/\\//i.test(href)) {
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        window.top.location.href = href;
+      } catch (err) {
+        window.location.assign(href);
+      }
+    }
+  }, true);
+})();
+</script>
+""",
+        height=0,
+        width=0,
+    )
 
 
 def site_header(active: str) -> None:
@@ -705,24 +735,21 @@ def site_header(active: str) -> None:
     admin_active = ' class="active"' if active == "admin" else ""
     on = lambda key: ' class="active"' if key == active else ""
 
-    ext_nav = (
-        "try { if (window.top && window.top !== window.self) { window.top.location.href = this.href; } "
-        "else { window.location.assign(this.href); } } catch(e) { window.location.assign(this.href); } return false;"
-    )
-
     st.markdown(
         f'<div class="site-header">'
         f'<div class="site-brand">{logo_html()}<div class="site-name"><b>CENTRAL LIBRARY</b></div></div>'
         f'<div class="site-center">Library Data Portal</div>'
         f'<div class="site-nav">'
-        f'<a href="{usage_url}" onclick="{ext_nav}"{on("dashboard")}>Circulation</a>'
-        f'<a href="{acq_url}" onclick="{ext_nav}"{on("acquisition")}>Acquisition</a>'
-        f'<a href="{er_url}" onclick="{ext_nav}"{on("eresources")}>E-Resources</a>'
+        f'<a href="{usage_url}" target="_self"{on("dashboard")}>Circulation</a>'
+        f'<a href="{acq_url}" target="_self"{on("acquisition")}>Acquisition</a>'
+        f'<a href="{er_url}" target="_self"{on("eresources")}>E-Resources</a>'
         f'<a href="{admin_url}" target="_self"{admin_active}>{admin_label}</a>'
         f'</div>'
         f'</div>',
         unsafe_allow_html=True,
     )
+    _bind_same_tab_nav()
+
 
 def page_up_button() -> None:
     st.markdown(
@@ -1928,7 +1955,7 @@ def prepare_data(data: dict) -> dict:
 
 
 @st.cache_resource
-def _store(version: int = 23) -> dict:
+def _store(version: int = 24) -> dict:
     return {"data": None, "signature": None, "files": [],
             "checked": 0.0, "error": None}
 
