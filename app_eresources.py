@@ -6,6 +6,15 @@ with links to Usage Dashboard, Acquisitions Dashboard, E-Resources & Admin,
 flush left filter panel, sticky Applied filters bar, Indian Rupee (₹) formatting,
 native Light/Dark theme support, floating Page Up button, and full data exports.
 
+Tailored for Central Library E-Resources workbooks:
+1) Database Usage Sheet:
+   Year | Month_Num | Month | Date | Subject_Name | Database | Searches |
+   Downloads_Investigations | Total_Usage | Metric_Basis
+2) E-Resource Expenditure & Procurement Workflow Sheet:
+   SL. No | Resource_Name | Sub. Period | Indent | Indent Date | PO | PO Date |
+   Proforma Invoice | Tax Invoice | Invoice Date | Payment Status |
+   MOU/ Agreement | Receipt | Amount | Category | School_Name
+
 Requires: streamlit>=1.36, plotly>=5.20, pandas>=2.2, openpyxl, Pillow
 Recommended: python-calamine (much faster Excel loading)
 """
@@ -788,74 +797,203 @@ STRETCH = {"width": "stretch"} if _NEW_WIDTH_API else {"use_container_width": Tr
 
 
 # =====================================================================
-# 2. E-RESOURCES & DATABASE USAGE PARSING + BUDGET LIMIT HELPERS
+# 2. DUAL-SCHEMA E-RESOURCES PARSER (USAGE LOGS + EXPENDITURE REGISTER)
 # =====================================================================
-ER_ALIASES = {
-    "Resource_Name": ("databasename", "database", "eresource", "eresourcename", "resourcename", "resource", "platform", "journal", "usagetype"),
-    "School_Name": ("schoolname", "school", "schoolinstitute", "institute", "institutename", "department", "dept"),
-    "Resource_Category": ("category", "usagecategory", "resourcetype", "type", "subject", "discipline"),
+# Schema A (Database Usage):
+#   Year | Month_Num | Month | Date | Subject_Name | Database | Searches |
+#   Downloads_Investigations | Total_Usage | Metric_Basis
+#
+# Schema B (E-Resource Expenditure & Procurement):
+#   SL. No | Resource_Name | Sub. Period | Indent | Indent Date | PO | PO Date |
+#   Proforma Invoice | Tax Invoice | Invoice Date | Payment Status |
+#   MOU/ Agreement | Receipt | Amount | Category | School_Name
+
+MONTH_NUM_TO_ABBR = {
+    1: "Jan", 2: "Feb", 3: "Mar", 4: "Apr", 5: "May", 6: "Jun",
+    7: "Jul", 8: "Aug", 9: "Sep", 10: "Oct", 11: "Nov", 12: "Dec",
+}
+MONTH_NAME_TO_NUM = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6,
+    "jul": 7, "july": 7, "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
 }
 
-USAGE_KEYS = ("totalusage", "usage", "sessions", "downloads", "searches", "hits", "views", "queries", "interactions", "count")
-EXP_KEYS = ("expenditure", "expenditureinr", "amount", "totalamount", "cost", "subscriptioncost", "price", "inr", "spend")
-LIMIT_KEYS = ("budgetlimit", "limit", "allocatedbudget", "budget", "budgetinr", "ceiling", "cap", "sanctionedbudget")
-DATE_KEYS = ("date", "usagedate", "monthdate", "perioddate", "reportdate", "entrydate")
+
+def _norm_key(col_name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(col_name).lower())
 
 
-def _clean_col(s: pd.Series) -> pd.Series:
-    out = s.fillna("Not specified").astype(str).str.strip()
-    return out.mask(out.str.lower().isin(["", "nan", "none", "-"]), "Not specified")
+def _clean_col(s: pd.Series, default: str = "Not specified") -> pd.Series:
+    out = s.fillna(default).astype(str).str.strip()
+    return out.mask(out.str.lower().isin(["", "nan", "none", "nat", "-", "nil"]), default)
 
 
 def _parse_numeric_series(s: pd.Series) -> pd.Series:
     cleaned = (
         s.astype(str)
         .str.replace("₹", "", regex=False)
+        .str.replace("Rs.", "", regex=False)
+        .str.replace("Rs", "", regex=False)
         .str.replace(",", "", regex=False)
         .str.strip()
     )
     return pd.to_numeric(cleaned, errors="coerce").fillna(0.0)
 
 
-def normalise_eresource_df(df: pd.DataFrame) -> pd.DataFrame | None:
-    df = df.loc[:, ~df.columns.astype(str).str.startswith("Unnamed:")]
-    df.columns = [str(c).strip() for c in df.columns]
-    if df.empty:
+def _standardise_month_abbr(val) -> str:
+    if pd.isna(val):
+        return "Not specified"
+    s = str(val).strip().lower()
+    if s in MONTH_NAME_TO_NUM:
+        return MONTH_NUM_TO_ABBR[MONTH_NAME_TO_NUM[s]]
+    if len(s) >= 3 and s[:3] in MONTH_NAME_TO_NUM:
+        return MONTH_NUM_TO_ABBR[MONTH_NAME_TO_NUM[s[:3]]]
+    return "Not specified"
+
+
+def _parse_usage_sheet(df: pd.DataFrame, col_lookup: dict) -> pd.DataFrame | None:
+    """Parse Database Usage sheet:
+    Year, Month_Num, Month, Date, Subject_Name, Database, Searches,
+    Downloads_Investigations, Total_Usage, Metric_Basis
+    """
+    usage_signals = {"database", "searches", "downloadsinvestigations", "totalusage", "metricbasis"}
+    if not (usage_signals & set(col_lookup.keys())):
+        return None
+    # Distinguish from expenditure sheet
+    if "amount" in col_lookup or "taxinvoice" in col_lookup or "paymentstatus" in col_lookup:
         return None
 
-    col_lookup = {re.sub(r"[^a-z0-9]", "", c.lower()): c for c in df.columns}
-    has_er_signal = any(k in col_lookup for k in (
-        USAGE_KEYS + EXP_KEYS + LIMIT_KEYS + ("database", "databasename", "eresource", "resourcename", "sessions", "downloads", "searches")
-    ))
-    has_student_cols = {"membershipstatus", "faceregistrationstatus"}.issubset(col_lookup.keys())
-    has_footfall_cols = {"footfall", "date"}.issubset(col_lookup.keys()) and "schoolname" in col_lookup
-    has_circ_cols = {"checkout", "checkin", "renewal"}.issubset(col_lookup.keys())
-    if has_student_cols or has_footfall_cols or has_circ_cols or not has_er_signal:
+    out = pd.DataFrame(index=df.index)
+
+    db_col = next((col_lookup[k] for k in ("database", "databasename", "resourcename", "eresource") if k in col_lookup), None)
+    subj_col = next((col_lookup[k] for k in ("subjectname", "subject", "discipline") if k in col_lookup), None)
+    basis_col = next((col_lookup[k] for k in ("metricbasis", "basis", "metric", "usagetype") if k in col_lookup), None)
+
+    out["Database"] = _clean_col(df[db_col]) if db_col else "Not specified"
+    out["Subject_Name"] = _clean_col(df[subj_col]) if subj_col else "Not specified"
+    out["Metric_Basis"] = _clean_col(df[basis_col]) if basis_col else "Not specified"
+
+    srch_col = next((col_lookup[k] for k in ("searches", "search", "queries") if k in col_lookup), None)
+    dl_col = next((col_lookup[k] for k in ("downloadsinvestigations", "downloads", "investigations", "fulltext") if k in col_lookup), None)
+    tot_col = next((col_lookup[k] for k in ("totalusage", "usage", "total", "count") if k in col_lookup), None)
+
+    out["Searches"] = _parse_numeric_series(df[srch_col]) if srch_col else 0.0
+    out["Downloads_Investigations"] = _parse_numeric_series(df[dl_col]) if dl_col else 0.0
+    if tot_col:
+        tot_vals = _parse_numeric_series(df[tot_col])
+        out["Total_Usage"] = tot_vals.where(tot_vals > 0, out["Searches"] + out["Downloads_Investigations"])
+    else:
+        out["Total_Usage"] = out["Searches"] + out["Downloads_Investigations"]
+
+    # Date, Year, Month_Num, Month handling
+    date_col = next((col_lookup[k] for k in ("date", "usagedate", "perioddate") if k in col_lookup), None)
+    yr_col = next((col_lookup[k] for k in ("year", "calendaryear") if k in col_lookup), None)
+    mnum_col = next((col_lookup[k] for k in ("monthnum", "monthnumber", "monthno") if k in col_lookup), None)
+    mon_col = next((col_lookup[k] for k in ("month", "monthname") if k in col_lookup), None)
+
+    parsed_date = pd.to_datetime(df[date_col], errors="coerce", dayfirst=True) if date_col else pd.Series(pd.NaT, index=df.index)
+    yr_num = pd.to_numeric(df[yr_col], errors="coerce") if yr_col else pd.Series(float("nan"), index=df.index)
+    m_num = pd.to_numeric(df[mnum_col], errors="coerce") if mnum_col else pd.Series(float("nan"), index=df.index)
+
+    if mon_col:
+        m_from_name = df[mon_col].astype(str).str.strip().str.lower().map(MONTH_NAME_TO_NUM)
+        m_num = m_num.fillna(m_from_name)
+
+    # Synthesize Date where Date is NaT but Year & Month_Num are available
+    synth_mask = parsed_date.isna() & yr_num.notna() & m_num.notna()
+    if synth_mask.any():
+        synth_dates = pd.to_datetime(
+            dict(
+                year=yr_num.loc[synth_mask].astype(int),
+                month=m_num.loc[synth_mask].astype(int).clip(1, 12),
+                day=1,
+            ),
+            errors="coerce",
+        )
+        parsed_date = parsed_date.where(~synth_mask, synth_dates)
+
+    out["Date"] = parsed_date
+    out["Year_Raw"] = yr_num.fillna(parsed_date.dt.year)
+    out["Month_Num"] = m_num.fillna(parsed_date.dt.month)
+
+    if mon_col:
+        mon_abbr = df[mon_col].map(_standardise_month_abbr)
+        fallback_abbr = out["Month_Num"].map(lambda x: MONTH_NUM_TO_ABBR.get(int(x), "Not specified") if pd.notna(x) else "Not specified")
+        out["Month_Raw"] = mon_abbr.where(mon_abbr != "Not specified", fallback_abbr)
+    else:
+        out["Month_Raw"] = out["Month_Num"].map(lambda x: MONTH_NUM_TO_ABBR.get(int(x), "Not specified") if pd.notna(x) else "Not specified")
+
+    # Drop completely empty rows
+    valid = ~(
+        (out["Database"] == "Not specified")
+        & (out["Total_Usage"] == 0)
+        & (out["Searches"] == 0)
+        & (out["Downloads_Investigations"] == 0)
+    )
+    return out.loc[valid].reset_index(drop=True)
+
+
+def _parse_expenditure_sheet(df: pd.DataFrame, col_lookup: dict) -> pd.DataFrame | None:
+    """Parse E-Resource Expenditure & Procurement Workflow sheet:
+    SL. No, Resource_Name, Sub. Period, Indent, Indent Date, PO, PO Date,
+    Proforma Invoice, Tax Invoice, Invoice Date, Payment Status,
+    MOU/ Agreement, Receipt, Amount, Category, School_Name
+    """
+    exp_signals = {
+        "resourcename", "subperiod", "indent", "indentdate", "po", "podate",
+        "proformainvoice", "taxinvoice", "paymentstatus", "mouagreement", "receipt", "amount",
+    }
+    if not (exp_signals & set(col_lookup.keys())):
+        return None
+    # Distinguish from usage sheet
+    if {"searches", "downloadsinvestigations", "totalusage"} & set(col_lookup.keys()):
         return None
 
-    out = df.copy()
-    for target, aliases in ER_ALIASES.items():
-        if target not in out.columns:
-            match = next((col_lookup[a] for a in aliases if a in col_lookup), None)
-            out[target] = _clean_col(out[match]) if match else "Not specified"
-        else:
-            out[target] = _clean_col(out[target])
+    out = pd.DataFrame(index=df.index)
 
-    usg_col = next((col_lookup[k] for k in USAGE_KEYS if k in col_lookup), None)
-    exp_col = next((col_lookup[k] for k in EXP_KEYS if k in col_lookup), None)
-    lim_col = next((col_lookup[k] for k in LIMIT_KEYS if k in col_lookup), None)
-    date_col = next((col_lookup[k] for k in DATE_KEYS if k in col_lookup), None)
+    def _get_text(keys: tuple, default: str = "Not specified") -> pd.Series:
+        c = next((col_lookup[k] for k in keys if k in col_lookup), None)
+        return _clean_col(df[c], default=default) if c else pd.Series(default, index=df.index)
 
-    out["Total_Usage"] = _parse_numeric_series(out[usg_col]) if usg_col else 0.0
-    out["Expenditure_INR"] = _parse_numeric_series(out[exp_col]) if exp_col else 0.0
-    out["Budget_Limit_INR"] = _parse_numeric_series(out[lim_col]) if lim_col else 0.0
-    out["Date"] = pd.to_datetime(out[date_col], errors="coerce") if date_col else pd.NaT
+    def _get_date(keys: tuple) -> pd.Series:
+        c = next((col_lookup[k] for k in keys if k in col_lookup), None)
+        return pd.to_datetime(df[c], errors="coerce", dayfirst=True) if c else pd.Series(pd.NaT, index=df.index)
 
-    return out
+    out["SL_No"] = _get_text(("slno", "sno", "srno", "serialno"), default="—")
+    out["Resource_Name"] = _get_text(("resourcename", "resource", "databasename", "database", "eresource"))
+    out["Sub_Period"] = _get_text(("subperiod", "subscriptionperiod", "period", "validity"))
+    out["Indent"] = _get_text(("indent", "indentno", "indentnumber"), default="Pending")
+    out["Indent_Date"] = _get_date(("indentdate",))
+    out["PO"] = _get_text(("po", "pono", "ponumber", "purchaseorder"), default="Pending")
+    out["PO_Date"] = _get_date(("podate", "purchaseorderdate"))
+    out["Proforma_Invoice"] = _get_text(("proformainvoice", "pi", "pino", "proforma"), default="Pending")
+    out["Tax_Invoice"] = _get_text(("taxinvoice", "invoice", "invoiceno", "invoicenumber"), default="Pending")
+    out["Invoice_Date"] = _get_date(("invoicedate", "billdate"))
+    out["Payment_Status"] = _get_text(("paymentstatus", "status", "payment"), default="Pending")
+    out["MOU_Agreement"] = _get_text(("mouagreement", "mou", "agreement", "contract"), default="Pending")
+    out["Receipt"] = _get_text(("receipt", "receiptno", "acknowledgement", "voucher"), default="Pending")
+    out["Category"] = _get_text(("category", "resourcetype", "type", "format"))
+    out["School_Name"] = _get_text(("schoolname", "school", "schoolinstitute", "department", "dept"))
+
+    amt_col = next((col_lookup[k] for k in ("amount", "expenditure", "expenditureinr", "totalamount", "cost", "inr") if k in col_lookup), None)
+    out["Amount_INR"] = _parse_numeric_series(df[amt_col]) if amt_col else 0.0
+
+    # Primary Date for period grouping: Invoice Date -> PO Date -> Indent Date -> parsed from Sub. Period
+    primary_date = out["Invoice_Date"].fillna(out["PO_Date"]).fillna(out["Indent_Date"])
+    out["Date"] = primary_date
+
+    # Extract year hint from Sub. Period (e.g., "Jan 2026 - Dec 2026" or "2026-27")
+    sub_yr = out["Sub_Period"].str.extract(r"(20\d{2}\s*[-–]\s*\d{2,4}|20\d{2})", expand=False).fillna("")
+    out["Sub_Period_Year_Hint"] = sub_yr.str.replace(r"\s+", "", regex=True)
+
+    # Drop completely empty rows
+    valid = ~((out["Resource_Name"] == "Not specified") & (out["Amount_INR"] == 0))
+    return out.loc[valid].reset_index(drop=True)
 
 
 def classify_and_parse_eresources(files) -> dict:
-    er_frames, skipped = [], []
+    usage_frames, exp_frames, skipped = [], [], []
     for f in files:
         raw = f.getvalue()
         fname = f.name
@@ -875,17 +1013,41 @@ def classify_and_parse_eresources(files) -> dict:
             except Exception:
                 skipped.append(f"{fname} -> {sheet} (read error)")
                 continue
-            parsed = normalise_eresource_df(df_raw)
-            if parsed is not None and not parsed.empty:
-                parsed["_Source_File"] = fname
-                parsed["_Source_Sheet"] = str(sheet)
-                er_frames.append(parsed)
-                matched_any = True
-        if not matched_any:
-            skipped.append(f"{fname} (no e-resource/database columns detected)")
 
-    combined = pd.concat(er_frames, ignore_index=True) if er_frames else pd.DataFrame()
-    return {"eresources": combined, "skipped": skipped}
+            df_clean = df_raw.loc[:, ~df_raw.columns.astype(str).str.startswith("Unnamed:")].copy()
+            df_clean.columns = [str(c).strip() for c in df_clean.columns]
+            if df_clean.empty:
+                continue
+
+            col_lookup = {_norm_key(c): c for c in df_clean.columns}
+            has_student_cols = {"membershipstatus", "faceregistrationstatus"}.issubset(col_lookup.keys())
+            has_footfall_cols = {"footfall", "date"}.issubset(col_lookup.keys()) and "schoolname" in col_lookup
+            has_circ_cols = {"checkout", "checkin", "renewal"}.issubset(col_lookup.keys())
+            if has_student_cols or has_footfall_cols or has_circ_cols:
+                continue
+
+            u_parsed = _parse_usage_sheet(df_clean, col_lookup)
+            if u_parsed is not None and not u_parsed.empty:
+                u_parsed["_Source_File"] = fname
+                u_parsed["_Source_Sheet"] = str(sheet)
+                usage_frames.append(u_parsed)
+                matched_any = True
+                continue
+
+            e_parsed = _parse_expenditure_sheet(df_clean, col_lookup)
+            if e_parsed is not None and not e_parsed.empty:
+                e_parsed["_Source_File"] = fname
+                e_parsed["_Source_Sheet"] = str(sheet)
+                exp_frames.append(e_parsed)
+                matched_any = True
+                continue
+
+        if not matched_any:
+            skipped.append(f"{fname} (no e-resource usage or expenditure columns detected)")
+
+    usage_df = pd.concat(usage_frames, ignore_index=True) if usage_frames else pd.DataFrame()
+    exp_df = pd.concat(exp_frames, ignore_index=True) if exp_frames else pd.DataFrame()
+    return {"usage": usage_df, "expenditure": exp_df, "skipped": skipped}
 
 
 CYCLES = {
@@ -910,7 +1072,7 @@ def quarter_map(cycle: str) -> dict:
     return {f"Q{i + 1} ({months[i * 3]}–{months[i * 3 + 2]})": months[i * 3:i * 3 + 3] for i in range(4)}
 
 
-def enrich_eresource_periods(df: pd.DataFrame) -> pd.DataFrame:
+def enrich_periods(df: pd.DataFrame, is_usage: bool = False) -> pd.DataFrame:
     if df.empty:
         return df.copy()
     out = df.copy()
@@ -929,10 +1091,19 @@ def enrich_eresource_periods(df: pd.DataFrame) -> pd.DataFrame:
         out.loc[has_dates, "Academic_Year"] = ay_start.astype(str) + "-" + ((ay_start + 1) % 100).astype(str).str.zfill(2)
         out.loc[has_dates, "MonthName"] = d_sub.dt.strftime("%b")
 
+    if is_usage and "Month_Raw" in out.columns:
+        out["MonthName"] = out["MonthName"].where(out["MonthName"] != "Not specified", out["Month_Raw"])
+
     for idx in out.index[~has_dates]:
-        src_hint = f"{out.at[idx, '_Source_Sheet']} {out.at[idx, '_Source_File']}"
+        hint_parts = [str(out.at[idx, "_Source_Sheet"]), str(out.at[idx, "_Source_File"])]
+        if not is_usage and "Sub_Period_Year_Hint" in out.columns:
+            hint_parts.insert(0, str(out.at[idx, "Sub_Period_Year_Hint"]))
+        if is_usage and "Year_Raw" in out.columns and pd.notna(out.at[idx, "Year_Raw"]):
+            hint_parts.insert(0, str(int(out.at[idx, "Year_Raw"])))
+        src_hint = " ".join(hint_parts)
+
         m_ay = re.search(r"(20\d{2}\s*[-–]\s*\d{2,4})", src_hint)
-        m_yr = re.search(r"\b(20\d{2})\b", src_hint)
+        m_yr = re.search(r"(20\d{2})", src_hint)
         if m_ay:
             yr_str = re.sub(r"\s+", "", m_ay.group(1))
             out.at[idx, "Academic_Year"] = yr_str
@@ -951,6 +1122,8 @@ def reset_filters() -> None:
     for k in list(st.session_state.keys()):
         if str(k).startswith("er_chk|"):
             st.session_state[k] = False
+    if "er_search_query" in st.session_state:
+        st.session_state["er_search_query"] = ""
 
 
 def set_group(group: str, options: list, value: bool) -> None:
@@ -1132,25 +1305,45 @@ def _iso_ts(s: str) -> float:
 
 
 def prepare_er_data(parsed: dict) -> dict:
-    df = enrich_eresource_periods(parsed["eresources"])
+    u_df = enrich_periods(parsed["usage"], is_usage=True)
+    e_df = enrich_periods(parsed["expenditure"], is_usage=False)
+
     years_map = {}
     for col, _ in CYCLES.values():
-        if not df.empty and col in df.columns:
-            vals = sorted(v for v in df[col].dropna().astype(str).unique() if v != "Not specified")
-        else:
-            vals = []
-        years_map[col] = vals
-    options_map = {}
-    for col in ("School_Name", "Resource_Name", "Resource_Category"):
-        if not df.empty and col in df.columns:
-            options_map[col] = sorted(df[col].dropna().astype(str).unique())
-        else:
-            options_map[col] = []
-    return {"df": df, "years": years_map, "options": options_map, "skipped": parsed["skipped"]}
+        y_set = set()
+        if not u_df.empty and col in u_df.columns:
+            y_set.update(v for v in u_df[col].dropna().astype(str).unique() if v != "Not specified")
+        if not e_df.empty and col in e_df.columns:
+            y_set.update(v for v in e_df[col].dropna().astype(str).unique() if v != "Not specified")
+        years_map[col] = sorted(y_set)
+
+    # Combined Resource / Database names across both sheets
+    res_set = set()
+    if not u_df.empty and "Database" in u_df.columns:
+        res_set.update(u_df["Database"].dropna().astype(str).unique())
+    if not e_df.empty and "Resource_Name" in e_df.columns:
+        res_set.update(e_df["Resource_Name"].dropna().astype(str).unique())
+
+    options_map = {
+        "Resource": sorted(res_set),
+        "Subject_Name": sorted(u_df["Subject_Name"].dropna().astype(str).unique()) if not u_df.empty else [],
+        "Metric_Basis": sorted(u_df["Metric_Basis"].dropna().astype(str).unique()) if not u_df.empty else [],
+        "School_Name": sorted(e_df["School_Name"].dropna().astype(str).unique()) if not e_df.empty else [],
+        "Category": sorted(e_df["Category"].dropna().astype(str).unique()) if not e_df.empty else [],
+        "Payment_Status": sorted(e_df["Payment_Status"].dropna().astype(str).unique()) if not e_df.empty else [],
+        "Sub_Period": sorted(e_df["Sub_Period"].dropna().astype(str).unique()) if not e_df.empty else [],
+    }
+    return {
+        "usage_df": u_df,
+        "exp_df": e_df,
+        "years": years_map,
+        "options": options_map,
+        "skipped": parsed["skipped"],
+    }
 
 
 @st.cache_resource
-def _er_store(scope: str = "eresources_shared_drive", version: int = 3) -> dict:
+def _er_store(scope: str = "eresources_shared_drive", version: int = 4) -> dict:
     return {"data": None, "signature": None, "files": [], "checked": 0.0, "error": None}
 
 
@@ -1230,29 +1423,139 @@ def save_uploads(uploads) -> tuple:
     return saved, rejected
 
 
-def build_er_export_workbook(df: pd.DataFrame) -> bytes:
+def format_usage_display(u_df: pd.DataFrame) -> pd.DataFrame:
+    if u_df.empty:
+        return pd.DataFrame()
+    out = pd.DataFrame()
+    out["Year"] = u_df["Year_Raw"].fillna(0).astype(int).replace(0, "—")
+    out["Month_Num"] = u_df["Month_Num"].fillna(0).astype(int).replace(0, "—")
+    out["Month"] = u_df["Month_Raw"]
+    out["Date"] = u_df["Date"].dt.strftime("%d-%b-%Y").fillna("—")
+    out["Subject_Name"] = u_df["Subject_Name"]
+    out["Database"] = u_df["Database"]
+    out["Searches"] = u_df["Searches"].astype(int)
+    out["Downloads_Investigations"] = u_df["Downloads_Investigations"].astype(int)
+    out["Total_Usage"] = u_df["Total_Usage"].astype(int)
+    out["Metric_Basis"] = u_df["Metric_Basis"]
+    return out
+
+
+def format_expenditure_display(e_df: pd.DataFrame) -> pd.DataFrame:
+    if e_df.empty:
+        return pd.DataFrame()
+    out = pd.DataFrame()
+    out["SL. No"] = e_df["SL_No"]
+    out["Resource_Name"] = e_df["Resource_Name"]
+    out["Sub. Period"] = e_df["Sub_Period"]
+    out["Indent"] = e_df["Indent"]
+    out["Indent Date"] = e_df["Indent_Date"].dt.strftime("%d-%b-%Y").fillna("—")
+    out["PO"] = e_df["PO"]
+    out["PO Date"] = e_df["PO_Date"].dt.strftime("%d-%b-%Y").fillna("—")
+    out["Proforma Invoice"] = e_df["Proforma_Invoice"]
+    out["Tax Invoice"] = e_df["Tax_Invoice"]
+    out["Invoice Date"] = e_df["Invoice_Date"].dt.strftime("%d-%b-%Y").fillna("—")
+    out["Payment Status"] = e_df["Payment_Status"]
+    out["MOU/ Agreement"] = e_df["MOU_Agreement"]
+    out["Receipt"] = e_df["Receipt"]
+    out["Amount (₹)"] = e_df["Amount_INR"]
+    out["Category"] = e_df["Category"]
+    out["School_Name"] = e_df["School_Name"]
+    return out
+
+
+def build_cost_per_use_df(u_df: pd.DataFrame, e_df: pd.DataFrame) -> pd.DataFrame:
+    """Join Usage and Expenditure by normalized Database / Resource_Name for Cost-Per-Use ROI."""
+    if u_df.empty and e_df.empty:
+        return pd.DataFrame()
+
+    u_grp = pd.DataFrame(columns=["_key", "Database", "Searches", "Downloads_Investigations", "Total_Usage"])
+    if not u_df.empty:
+        tmp_u = u_df.copy()
+        tmp_u["_key"] = tmp_u["Database"].astype(str).str.strip().str.lower()
+        u_grp = tmp_u.groupby("_key", as_index=False).agg(
+            Database=("Database", "first"),
+            Searches=("Searches", "sum"),
+            Downloads_Investigations=("Downloads_Investigations", "sum"),
+            Total_Usage=("Total_Usage", "sum"),
+        )
+
+    e_grp = pd.DataFrame(columns=["_key", "Resource_Name", "Category", "School_Name", "Amount_INR"])
+    if not e_df.empty:
+        tmp_e = e_df.copy()
+        tmp_e["_key"] = tmp_e["Resource_Name"].astype(str).str.strip().str.lower()
+        e_grp = tmp_e.groupby("_key", as_index=False).agg(
+            Resource_Name=("Resource_Name", "first"),
+            Category=("Category", "first"),
+            School_Name=("School_Name", "first"),
+            Amount_INR=("Amount_INR", "sum"),
+        )
+
+    merged = pd.merge(u_grp, e_grp, on="_key", how="outer")
+    merged["Resource"] = merged["Resource_Name"].fillna(merged["Database"])
+    merged["Category"] = merged["Category"].fillna("—")
+    merged["School_Name"] = merged["School_Name"].fillna("—")
+    merged["Searches"] = merged["Searches"].fillna(0.0)
+    merged["Downloads_Investigations"] = merged["Downloads_Investigations"].fillna(0.0)
+    merged["Total_Usage"] = merged["Total_Usage"].fillna(0.0)
+    merged["Amount_INR"] = merged["Amount_INR"].fillna(0.0)
+    merged["Cost_Per_Use_INR"] = merged.apply(
+        lambda r: round(r["Amount_INR"] / r["Total_Usage"], 2) if (r["Amount_INR"] > 0 and r["Total_Usage"] > 0) else 0.0,
+        axis=1,
+    )
+    merged["Cost_Per_Download_INR"] = merged.apply(
+        lambda r: round(r["Amount_INR"] / r["Downloads_Investigations"], 2)
+        if (r["Amount_INR"] > 0 and r["Downloads_Investigations"] > 0)
+        else 0.0,
+        axis=1,
+    )
+    return merged[[
+        "Resource", "Category", "School_Name", "Searches", "Downloads_Investigations",
+        "Total_Usage", "Amount_INR", "Cost_Per_Use_INR", "Cost_Per_Download_INR"
+    ]].sort_values(["Amount_INR", "Total_Usage"], ascending=False)
+
+
+def build_er_export_workbook(u_df: pd.DataFrame, e_df: pd.DataFrame) -> bytes:
     buf = BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        if df.empty:
+        if u_df.empty and e_df.empty:
             pd.DataFrame({"Note": ["No e-resource data available"]}).to_excel(writer, index=False, sheet_name="Empty")
             return buf.getvalue()
-        by_res = df.groupby("Resource_Name", as_index=False)[["Total_Usage", "Expenditure_INR", "Budget_Limit_INR"]].sum()
-        by_res["Budget_Utilization_%"] = by_res.apply(
-            lambda r: round(r["Expenditure_INR"] / r["Budget_Limit_INR"] * 100, 1) if r["Budget_Limit_INR"] > 0 else 0.0,
-            axis=1,
-        )
-        by_res.sort_values("Total_Usage", ascending=False).to_excel(writer, index=False, sheet_name="By_Resource")
 
-        by_sch = df.groupby("School_Name", as_index=False)[["Total_Usage", "Expenditure_INR", "Budget_Limit_INR"]].sum()
-        by_sch["Budget_Utilization_%"] = by_sch.apply(
-            lambda r: round(r["Expenditure_INR"] / r["Budget_Limit_INR"] * 100, 1) if r["Budget_Limit_INR"] > 0 else 0.0,
-            axis=1,
-        )
-        by_sch.sort_values("Expenditure_INR", ascending=False).to_excel(writer, index=False, sheet_name="By_School")
+        if not u_df.empty:
+            u_df.groupby("Database", as_index=False)[["Searches", "Downloads_Investigations", "Total_Usage"]].sum().sort_values(
+                "Total_Usage", ascending=False
+            ).to_excel(writer, index=False, sheet_name="Usage_By_Database")
 
-        df.groupby("Resource_Category", as_index=False)[["Total_Usage", "Expenditure_INR", "Budget_Limit_INR"]].sum().sort_values(
-            "Total_Usage", ascending=False
-        ).to_excel(writer, index=False, sheet_name="By_Category")
+            u_df.groupby("Subject_Name", as_index=False)[["Searches", "Downloads_Investigations", "Total_Usage"]].sum().sort_values(
+                "Total_Usage", ascending=False
+            ).to_excel(writer, index=False, sheet_name="Usage_By_Subject")
+
+        if not e_df.empty:
+            e_df.groupby("Resource_Name", as_index=False)[["Amount_INR"]].sum().sort_values(
+                "Amount_INR", ascending=False
+            ).to_excel(writer, index=False, sheet_name="Spend_By_Resource")
+
+            e_df.groupby("School_Name", as_index=False)[["Amount_INR"]].sum().sort_values(
+                "Amount_INR", ascending=False
+            ).to_excel(writer, index=False, sheet_name="Spend_By_School")
+
+            e_df.groupby("Category", as_index=False)[["Amount_INR"]].sum().sort_values(
+                "Amount_INR", ascending=False
+            ).to_excel(writer, index=False, sheet_name="Spend_By_Category")
+
+            e_df.groupby("Payment_Status", as_index=False).agg(
+                Subscriptions=("Resource_Name", "count"),
+                Amount_INR=("Amount_INR", "sum"),
+            ).sort_values("Amount_INR", ascending=False).to_excel(writer, index=False, sheet_name="By_Payment_Status")
+
+        cpu = build_cost_per_use_df(u_df, e_df)
+        if not cpu.empty:
+            cpu.to_excel(writer, index=False, sheet_name="Cost_Per_Use_ROI")
+
+        if not u_df.empty:
+            format_usage_display(u_df).to_excel(writer, index=False, sheet_name="Raw_Usage_Log")
+        if not e_df.empty:
+            format_expenditure_display(e_df).to_excel(writer, index=False, sheet_name="Raw_Expenditure_Register")
     return buf.getvalue()
 
 
@@ -1282,15 +1585,23 @@ def get_admin_password() -> str:
 def dashboard_page():
     site_header("eresources")
     payload = get_er_data()
-    if not payload or payload["df"].empty:
+    if not payload or (payload["usage_df"].empty and payload["exp_df"].empty):
         st.info("No database usage or e-resource expenditure records found yet in the source.")
         st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
         return
 
-    raw_df = payload["df"]
+    raw_u = payload["usage_df"]
+    raw_e = payload["exp_df"]
+
     sidebar_title("Filters")
     st.sidebar.caption("Nothing ticked means all.")
     st.sidebar.toggle("Show data labels", value=True, key="er_show_labels")
+
+    search_q = st.sidebar.text_input(
+        "Quick search",
+        placeholder="Database, Resource, PO, Invoice, Indent…",
+        key="er_search_query",
+    ).strip()
 
     with st.sidebar.expander("Year type", expanded=False):
         cycle = st.radio("Year type", list(CYCLES), key="er_year_type", label_visibility="collapsed")
@@ -1306,23 +1617,79 @@ def dashboard_page():
     selected_months = check_filter("Month", month_options, f"month_{cycle_col}")
     months = [m for m in month_options if not selected_months or m in selected_months]
 
-    df = raw_df.copy()
-    if selected_years and cycle_col in df.columns:
-        df = df[df[cycle_col].isin(selected_years)]
-    if selected_months and "MonthName" in df.columns:
-        df = df[df["MonthName"].isin(months)]
+    u_df = raw_u.copy()
+    e_df = raw_e.copy()
 
-    picks = {}
-    for col, label, grp in [
-        ("School_Name", "School / Institute", "school"),
-        ("Resource_Name", "Database / E-Resource", "resource"),
-        ("Resource_Category", "Category / Type", "category"),
-    ]:
-        opts = payload["options"].get(col, [])
-        if opts:
-            picks[col] = check_filter(label, opts, grp)
-            if picks[col]:
-                df = df[df[col].isin(picks[col])]
+    # Apply temporal filters to both Usage and Expenditure DataFrames
+    if selected_years:
+        if not u_df.empty and cycle_col in u_df.columns:
+            u_df = u_df[u_df[cycle_col].isin(selected_years)]
+        if not e_df.empty and cycle_col in e_df.columns:
+            e_df = e_df[e_df[cycle_col].isin(selected_years)]
+
+    if selected_months:
+        if not u_df.empty and "MonthName" in u_df.columns:
+            u_df = u_df[u_df["MonthName"].isin(months)]
+        if not e_df.empty and "MonthName" in e_df.columns:
+            e_df = e_df[e_df["MonthName"].isin(months)]
+
+    # Unified Resource / Database filter (applies to both Usage & Expenditure)
+    res_opts = payload["options"].get("Resource", [])
+    picked_res = check_filter("Database / Resource", res_opts, "resource") if res_opts else []
+    if picked_res:
+        if not u_df.empty:
+            u_df = u_df[u_df["Database"].isin(picked_res)]
+        if not e_df.empty:
+            e_df = e_df[e_df["Resource_Name"].isin(picked_res)]
+
+    # Usage-specific filters
+    subj_opts = payload["options"].get("Subject_Name", [])
+    picked_subj = check_filter("Subject_Name (Usage)", subj_opts, "subject") if subj_opts else []
+    if picked_subj and not u_df.empty:
+        u_df = u_df[u_df["Subject_Name"].isin(picked_subj)]
+
+    basis_opts = payload["options"].get("Metric_Basis", [])
+    picked_basis = check_filter("Metric_Basis (Usage)", basis_opts, "basis") if basis_opts else []
+    if picked_basis and not u_df.empty:
+        u_df = u_df[u_df["Metric_Basis"].isin(picked_basis)]
+
+    # Expenditure-specific filters
+    sch_opts = payload["options"].get("School_Name", [])
+    picked_sch = check_filter("School_Name (Expenditure)", sch_opts, "school") if sch_opts else []
+    if picked_sch and not e_df.empty:
+        e_df = e_df[e_df["School_Name"].isin(picked_sch)]
+
+    cat_opts = payload["options"].get("Category", [])
+    picked_cat = check_filter("Category (Expenditure)", cat_opts, "category") if cat_opts else []
+    if picked_cat and not e_df.empty:
+        e_df = e_df[e_df["Category"].isin(picked_cat)]
+
+    pay_opts = payload["options"].get("Payment_Status", [])
+    picked_pay = check_filter("Payment Status", pay_opts, "payment") if pay_opts else []
+    if picked_pay and not e_df.empty:
+        e_df = e_df[e_df["Payment_Status"].isin(picked_pay)]
+
+    subp_opts = payload["options"].get("Sub_Period", [])
+    picked_subp = check_filter("Sub. Period", subp_opts, "subperiod") if subp_opts else []
+    if picked_subp and not e_df.empty:
+        e_df = e_df[e_df["Sub_Period"].isin(picked_subp)]
+
+    if search_q:
+        q_low = search_q.lower()
+        if not u_df.empty:
+            u_mask = (
+                u_df["Database"].astype(str).str.lower().str.contains(re.escape(q_low), na=False)
+                | u_df["Subject_Name"].astype(str).str.lower().str.contains(re.escape(q_low), na=False)
+                | u_df["Metric_Basis"].astype(str).str.lower().str.contains(re.escape(q_low), na=False)
+            )
+            u_df = u_df[u_mask]
+        if not e_df.empty:
+            e_search_cols = ["Resource_Name", "Sub_Period", "Indent", "PO", "Proforma_Invoice", "Tax_Invoice", "Receipt", "School_Name"]
+            e_mask = pd.Series(False, index=e_df.index)
+            for sc in e_search_cols:
+                if sc in e_df.columns:
+                    e_mask = e_mask | e_df[sc].astype(str).str.lower().str.contains(re.escape(q_low), na=False)
+            e_df = e_df[e_mask]
 
     st.sidebar.button("Reset filters", on_click=reset_filters, **STRETCH)
     st.sidebar.divider()
@@ -1330,54 +1697,67 @@ def dashboard_page():
     st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
 
     active_filters = [
+        ("Search", [search_q] if search_q else []),
         (cycle_name, selected_years),
         ("Quarter", selected_quarters),
         ("Month", selected_months),
-        ("School", picks.get("School_Name", [])),
-        ("Database / E-Resource", picks.get("Resource_Name", [])),
-        ("Category", picks.get("Resource_Category", [])),
+        ("Database / Resource", picked_res),
+        ("Subject", picked_subj),
+        ("Metric Basis", picked_basis),
+        ("School", picked_sch),
+        ("Category", picked_cat),
+        ("Payment Status", picked_pay),
+        ("Sub. Period", picked_subp),
     ]
     render_sticky_filter_bar(st.empty(), active_filters)
 
-    if df.empty:
-        st.info("No database usage or e-resource records match the active filter selection.")
+    if u_df.empty and e_df.empty:
+        st.info("No database usage or e-resource expenditure records match the active filter selection.")
         return
 
-    total_usage = float(df["Total_Usage"].sum())
-    total_exp = float(df["Expenditure_INR"].sum())
-    total_limit = float(df["Budget_Limit_INR"].sum())
-    util_pct = (total_exp / total_limit * 100.0) if total_limit > 0 else 0.0
-    remaining_limit = total_limit - total_exp
+    # KPI Calculations
+    total_usage = float(u_df["Total_Usage"].sum()) if not u_df.empty else 0.0
+    total_searches = float(u_df["Searches"].sum()) if not u_df.empty else 0.0
+    total_downloads = float(u_df["Downloads_Investigations"].sum()) if not u_df.empty else 0.0
+
+    total_exp = float(e_df["Amount_INR"].sum()) if not e_df.empty else 0.0
+    paid_mask = e_df["Payment_Status"].str.lower().str.contains(r"paid|settled|completed|cleared", na=False) if not e_df.empty else pd.Series(dtype=bool)
+    paid_amt = float(e_df.loc[paid_mask, "Amount_INR"].sum()) if not e_df.empty else 0.0
+    pending_amt = total_exp - paid_amt
+
+    active_dbs = u_df.loc[u_df["Database"] != "Not specified", "Database"].nunique() if not u_df.empty else 0
+    sub_resources = e_df.loc[e_df["Resource_Name"] != "Not specified", "Resource_Name"].nunique() if not e_df.empty else 0
+    avg_cpu = (total_exp / total_usage) if (total_exp > 0 and total_usage > 0) else 0.0
 
     kpi_row(
         [
-            ("Total database usage", n(total_usage), "Sessions / downloads / interactions", STD_BLUE),
-            ("E-resource expenditure", fmt_inr(total_exp), "Total spend in ₹", STD_GREEN),
-            ("Budget / expenditure limit", fmt_inr(total_limit) if total_limit > 0 else "—",
-             f"{util_pct:.1f}% utilized" if total_limit > 0 else "No limit column in sheet", STD_ORANGE),
-            ("Remaining limit", fmt_inr(remaining_limit) if total_limit > 0 else "—",
-             "Within limit" if remaining_limit >= 0 else "Over budget limit", STD_RED if remaining_limit < 0 else STD_PURPLE),
+            ("Total database usage", n(total_usage), f"{n(total_searches)} searches · {n(total_downloads)} downloads", STD_BLUE),
+            ("E-resource expenditure", fmt_inr(total_exp), f"Paid {fmt_inr(paid_amt)} · Pending {fmt_inr(pending_amt)}", STD_GREEN),
+            ("Avg. cost per use", fmt_inr(avg_cpu, decimals=2) if avg_cpu > 0 else "—", "Total spend ÷ total usage", STD_ORANGE),
+            ("Tracked resources", f"{n(active_dbs)} / {n(sub_resources)}", "Usage databases / subscribed items", STD_PURPLE),
         ]
     )
     st.write("")
 
-    views = ["Overview", "Database Usage", "Expenditure & Limits"]
+    views = ["Overview", "Database Usage Analytics", "Expenditure & Schools", "Procurement Tracker & Cost/Use"]
     view = st.radio("View", views, horizontal=True, key="er_view", label_visibility="collapsed")
 
     if view == views[0]:
         insights = []
-        if total_usage > 0:
-            r_top = df.groupby("Resource_Name")["Total_Usage"].sum().sort_values(ascending=False)
+        if total_usage > 0 and not u_df.empty:
+            r_top = u_df.groupby("Database")["Total_Usage"].sum().sort_values(ascending=False)
             if not r_top.empty and r_top.iloc[0] > 0:
-                insights.append(("Top database / resource", str(r_top.index[0]), f"{r_top.iloc[0] / total_usage * 100:.1f}% · {n(r_top.iloc[0])} usage"))
-        if total_exp > 0:
-            e_top = df.groupby("Resource_Name")["Expenditure_INR"].sum().sort_values(ascending=False)
+                insights.append(("Most used database", str(r_top.index[0]), f"{r_top.iloc[0] / total_usage * 100:.1f}% · {n(r_top.iloc[0])} usage"))
+        if total_exp > 0 and not e_df.empty:
+            e_top = e_df.groupby("Resource_Name")["Amount_INR"].sum().sort_values(ascending=False)
             if not e_top.empty and e_top.iloc[0] > 0:
                 insights.append(("Highest spend resource", str(e_top.index[0]), fmt_inr(e_top.iloc[0])))
-        if total_limit > 0:
-            insights.append(("Limit utilization", f"{util_pct:.1f}%", f"Remaining: {fmt_inr(remaining_limit)}"))
-        if df["Date"].notna().any():
-            m_u = df.dropna(subset=["Date"]).groupby(df.loc[df["Date"].notna(), "Date"].dt.strftime("%b"))["Total_Usage"].sum()
+        if total_usage > 0 and not u_df.empty:
+            s_top = u_df[u_df["Subject_Name"] != "Not specified"].groupby("Subject_Name")["Total_Usage"].sum().sort_values(ascending=False)
+            if not s_top.empty and s_top.iloc[0] > 0:
+                insights.append(("Top subject area", str(s_top.index[0]), f"{n(s_top.iloc[0])} total usage"))
+        if not u_df.empty and u_df["MonthName"].ne("Not specified").any():
+            m_u = u_df[u_df["MonthName"] != "Not specified"].groupby("MonthName")["Total_Usage"].sum()
             if not m_u.empty and m_u.max() > 0:
                 insights.append(("Peak usage month", str(m_u.idxmax()), f"{n(m_u.max())} interactions"))
 
@@ -1388,91 +1768,177 @@ def dashboard_page():
             st.write("")
 
         with st.container(border=True):
-            panel_header("Monthly usage vs. expenditure (₹)", f"Database usage (bars) against expenditure in ₹ (line) — {cycle_name.lower()} order")
-            if not df["Date"].notna().any():
-                st.info("Date column not present in e-resource records; monthly trend requires dates.")
+            panel_header(
+                "Monthly usage breakdown (Searches vs. Downloads_Investigations)",
+                f"Stacked monthly usage against total usage trend — {cycle_name.lower()} order",
+            )
+            if u_df.empty or not u_df["MonthName"].ne("Not specified").any():
+                st.info("Month data not present in database usage records.")
             else:
-                d_valid = df.dropna(subset=["Date"]).copy()
-                d_valid["_m"] = d_valid["Date"].dt.strftime("%b")
-                m_u = d_valid.groupby("_m")["Total_Usage"].sum().reindex(months, fill_value=0)
-                m_e = d_valid.groupby("_m")["Expenditure_INR"].sum().reindex(months, fill_value=0)
+                u_valid = u_df[u_df["MonthName"] != "Not specified"].copy()
+                m_srch = u_valid.groupby("MonthName")["Searches"].sum().reindex(months, fill_value=0)
+                m_dl = u_valid.groupby("MonthName")["Downloads_Investigations"].sum().reindex(months, fill_value=0)
+                m_tot = u_valid.groupby("MonthName")["Total_Usage"].sum().reindex(months, fill_value=0)
 
-                fig = make_subplots(specs=[[{"secondary_y": True}]])
+                fig = go.Figure()
                 fig.add_bar(
-                    x=months, y=m_u.values, name="Total Usage", marker_color=STD_BLUE, opacity=0.9,
-                    hovertemplate="<b>%{x}</b><br>Usage: %{y:,.0f}<extra></extra>",
-                    **bar_labels(m_u.values, position="inside", angle=-90),
+                    x=months, y=m_srch.values, name="Searches", marker_color=STD_BLUE,
+                    hovertemplate="<b>%{x}</b><br>Searches: %{y:,.0f}<extra></extra>",
+                    **bar_labels(m_srch.values, position="inside"),
+                )
+                fig.add_bar(
+                    x=months, y=m_dl.values, name="Downloads & Investigations", marker_color=STD_TEAL,
+                    hovertemplate="<b>%{x}</b><br>Downloads/Investigations: %{y:,.0f}<extra></extra>",
+                    **bar_labels(m_dl.values, position="inside"),
                 )
                 fig.add_trace(
                     go.Scatter(
-                        x=months, y=m_e.values, name="Expenditure (₹)",
+                        x=months, y=m_tot.values, name="Total_Usage",
                         line=dict(color=STD_ORANGE, width=3), marker=dict(size=8),
-                        hovertemplate="<b>%{x}</b><br>Expenditure: ₹%{y:,.0f}<extra></extra>",
-                        cliponaxis=False, **line_labels(m_e.values, prefix="₹"),
-                    ),
-                    secondary_y=True,
+                        hovertemplate="<b>%{x}</b><br>Total Usage: %{y:,.0f}<extra></extra>",
+                        cliponaxis=False, **line_labels(m_tot.values),
+                    )
                 )
                 style_fig(fig, 430)
-                fig.update_yaxes(title_text="Total Usage", secondary_y=False, rangemode="tozero")
-                fig.update_yaxes(title_text="Expenditure (₹)", secondary_y=True, showgrid=False, rangemode="tozero")
-                top_u = float(m_u.max()) or 1.0
-                top_e = float(m_e.max()) or 1.0
-                fig.update_yaxes(secondary_y=False, range=[0, top_u * 1.9], tickvals=[top_u * i / 4 for i in range(5)], tickformat="~s")
-                fig.update_yaxes(secondary_y=True, range=[-top_e * 1.1, top_e * 1.2], tickvals=[top_e * i / 4 for i in range(5)], tickformat="~s")
-                m_exp_df = pd.DataFrame({"Month": months, "Total_Usage": m_u.values, "Expenditure_INR": m_e.values})
-                show_chart(fig, "er_monthly_overview", export_df=m_exp_df, export_name="eresources_monthly_usage_spend")
+                fig.update_layout(barmode="stack")
+                fig.update_yaxes(title_text="Interactions", range=headroom(m_tot.values, 1.25))
+                m_exp_df = pd.DataFrame({
+                    "Month": months,
+                    "Searches": m_srch.values,
+                    "Downloads_Investigations": m_dl.values,
+                    "Total_Usage": m_tot.values,
+                })
+                show_chart(fig, "er_monthly_overview", export_df=m_exp_df, export_name="eresources_monthly_usage")
 
     if view == views[1]:
-        col_l, col_r = st.columns([3, 2])
-        with col_l:
+        if u_df.empty:
+            st.info("No database usage records available for the current filter selection.")
+        else:
+            col_l, col_r = st.columns([3, 2])
+            with col_l:
+                with st.container(border=True):
+                    panel_header("Searches vs. Downloads_Investigations by Database", "Top 15 databases by Total_Usage")
+                    db_agg = (
+                        u_df.groupby("Database", as_index=False)[["Searches", "Downloads_Investigations", "Total_Usage"]]
+                        .sum()
+                        .sort_values("Total_Usage", ascending=False)
+                    )
+                    top_db = db_agg.head(15).iloc[::-1]
+                    fig = go.Figure()
+                    fig.add_bar(
+                        y=top_db["Database"].astype(str), x=top_db["Searches"],
+                        name="Searches", orientation="h", marker_color=STD_BLUE,
+                        hovertemplate="<b>%{y}</b><br>Searches: %{x:,.0f}<extra></extra>",
+                        **bar_labels(top_db["Searches"], position="inside"),
+                    )
+                    fig.add_bar(
+                        y=top_db["Database"].astype(str), x=top_db["Downloads_Investigations"],
+                        name="Downloads & Investigations", orientation="h", marker_color=STD_TEAL,
+                        hovertemplate="<b>%{y}</b><br>Downloads/Investigations: %{x:,.0f}<extra></extra>",
+                        **bar_labels(top_db["Downloads_Investigations"], position="inside"),
+                    )
+                    style_fig(fig, max(320, 42 * len(top_db) + 80))
+                    fig.update_layout(barmode="stack")
+                    fig.update_xaxes(range=[0, float(top_db["Total_Usage"].max()) * 1.15 if len(top_db) else 1], showgrid=True, gridcolor=GRID_RGBA)
+                    fig.update_yaxes(type="category", showgrid=False)
+                    show_chart(fig, "er_usage_by_database", export_df=db_agg, export_name="eresources_usage_by_database")
+
+            with col_r:
+                with st.container(border=True):
+                    panel_header("Usage share by Metric_Basis", "COUNTER / platform reporting basis")
+                    mb_u = u_df.groupby("Metric_Basis")["Total_Usage"].sum().sort_values(ascending=False)
+                    mb_exp = u_df.groupby("Metric_Basis", as_index=False)[["Searches", "Downloads_Investigations", "Total_Usage"]].sum().sort_values("Total_Usage", ascending=False)
+                    donut_chart(mb_u.index, mb_u.values, "er_basis_donut", center_text=n(mb_u.sum()),
+                                export_df=mb_exp, export_name="eresources_usage_by_metric_basis")
+
             with st.container(border=True):
-                panel_header("Usage by database / e-resource", "Top 15 resources by usage count")
-                res_u = df.groupby("Resource_Name")["Total_Usage"].sum().sort_values(ascending=False)
-                res_exp = df.groupby("Resource_Name", as_index=False)[["Total_Usage", "Expenditure_INR", "Budget_Limit_INR"]].sum().sort_values("Total_Usage", ascending=False)
-                hbar_chart(res_u, "er_usage_by_resource", color=STD_BLUE, export_df=res_exp, export_name="eresources_usage_by_resource")
-        with col_r:
-            with st.container(border=True):
-                panel_header("Usage share by category", "Share of total database usage")
-                cat_u = df.groupby("Resource_Category")["Total_Usage"].sum().sort_values(ascending=False)
-                cat_exp = df.groupby("Resource_Category", as_index=False)[["Total_Usage", "Expenditure_INR"]].sum().sort_values("Total_Usage", ascending=False)
-                donut_chart(cat_u.index, cat_u.values, "er_cat_donut", center_text=n(cat_u.sum()),
-                            export_df=cat_exp, export_name="eresources_usage_by_category")
+                panel_header("Total_Usage by Subject_Name", "Top 15 academic subjects / disciplines")
+                subj_u = u_df.groupby("Subject_Name")["Total_Usage"].sum().sort_values(ascending=False)
+                subj_exp = u_df.groupby("Subject_Name", as_index=False)[["Searches", "Downloads_Investigations", "Total_Usage"]].sum().sort_values("Total_Usage", ascending=False)
+                hbar_chart(subj_u, "er_usage_by_subject", color=STD_GREEN, export_df=subj_exp, export_name="eresources_usage_by_subject")
 
     if view == views[2]:
-        with st.container(border=True):
-            panel_header("Expenditure (₹) vs. budget limit (₹) by resource", "Top 15 resources by expenditure in ₹")
-            lim_df = (
-                df.groupby("Resource_Name", as_index=False)[["Expenditure_INR", "Budget_Limit_INR", "Total_Usage"]]
-                .sum()
-                .sort_values("Expenditure_INR", ascending=False)
-            )
-            top_lim = lim_df.head(15).iloc[::-1]
-            fig = go.Figure()
-            fig.add_bar(
-                y=top_lim["Resource_Name"].astype(str), x=top_lim["Expenditure_INR"],
-                name="Expenditure (₹)", orientation="h", marker_color=AU_MAROON,
-                hovertemplate="<b>%{y}</b><br>Expenditure: ₹%{x:,.0f}<extra></extra>",
-                **bar_labels(top_lim["Expenditure_INR"], prefix="₹"),
-            )
-            if (top_lim["Budget_Limit_INR"] > 0).any():
-                fig.add_bar(
-                    y=top_lim["Resource_Name"].astype(str), x=top_lim["Budget_Limit_INR"],
-                    name="Budget Limit (₹)", orientation="h", marker_color=AU_NAVY,
-                    hovertemplate="<b>%{y}</b><br>Budget Limit: ₹%{x:,.0f}<extra></extra>",
-                    **bar_labels(top_lim["Budget_Limit_INR"], prefix="₹"),
-                )
-            style_fig(fig, max(320, 48 * len(top_lim) + 90))
-            fig.update_layout(barmode="group", bargap=0.22, bargroupgap=0.05)
-            max_val = max(float(top_lim["Expenditure_INR"].max()), float(top_lim["Budget_Limit_INR"].max()), 1.0)
-            fig.update_xaxes(range=[0, max_val * 1.25], showgrid=True, gridcolor=GRID_RGBA)
-            fig.update_yaxes(type="category", showgrid=False)
-            show_chart(fig, "er_spend_vs_limit", export_df=lim_df, export_name="eresources_expenditure_vs_limit")
+        if e_df.empty:
+            st.info("No e-resource expenditure records available for the current filter selection.")
+        else:
+            col_l, col_r = st.columns([3, 2])
+            with col_l:
+                with st.container(border=True):
+                    panel_header("Expenditure (₹) by Resource_Name", "Top 15 subscribed e-resources by Amount (₹)")
+                    res_e = e_df.groupby("Resource_Name")["Amount_INR"].sum().sort_values(ascending=False)
+                    res_e_exp = e_df.groupby("Resource_Name", as_index=False)[["Amount_INR"]].sum().sort_values("Amount_INR", ascending=False)
+                    hbar_chart(res_e, "er_spend_by_resource", color=AU_MAROON, prefix="₹", export_df=res_e_exp, export_name="eresources_spend_by_resource")
+            with col_r:
+                with st.container(border=True):
+                    panel_header("Expenditure share by Category", "Spend distribution across resource categories")
+                    cat_e = e_df.groupby("Category")["Amount_INR"].sum().sort_values(ascending=False)
+                    cat_e_exp = e_df.groupby("Category", as_index=False)[["Amount_INR"]].sum().sort_values("Amount_INR", ascending=False)
+                    donut_chart(cat_e.index, cat_e.values, "er_cat_spend_donut", center_text=fmt_inr(cat_e.sum()),
+                                prefix="₹", export_df=cat_e_exp, export_name="eresources_spend_by_category")
 
+            col_b1, col_b2 = st.columns(2)
+            with col_b1:
+                with st.container(border=True):
+                    panel_header("Expenditure (₹) by School_Name", "Sorted by Amount (₹)")
+                    sch_e = e_df.groupby("School_Name")["Amount_INR"].sum().sort_values(ascending=False)
+                    sch_exp = e_df.groupby("School_Name", as_index=False)[["Amount_INR"]].sum().sort_values("Amount_INR", ascending=False)
+                    hbar_chart(sch_e, "er_school_spend", color=STD_GREEN, prefix="₹", export_df=sch_exp, export_name="eresources_spend_by_school")
+            with col_b2:
+                with st.container(border=True):
+                    panel_header("Expenditure (₹) by Payment Status", "Paid vs. pending / in-process subscriptions")
+                    pay_e = e_df.groupby("Payment_Status")["Amount_INR"].sum().sort_values(ascending=False)
+                    pay_exp = e_df.groupby("Payment_Status", as_index=False).agg(
+                        Subscriptions=("Resource_Name", "count"),
+                        Amount_INR=("Amount_INR", "sum"),
+                    ).sort_values("Amount_INR", ascending=False)
+                    donut_chart(pay_e.index, pay_e.values, "er_payment_status_donut", center_text=n(len(e_df)) + " items",
+                                prefix="₹", export_df=pay_exp, export_name="eresources_by_payment_status")
+
+    if view == views[3]:
+        # 1. Cost-Per-Use ROI Table
         with st.container(border=True):
-            panel_header("Expenditure (₹) by school_name", "Sorted by expenditure in ₹")
-            sch_e = df.groupby("School_Name")["Expenditure_INR"].sum().sort_values(ascending=False)
-            sch_exp = df.groupby("School_Name", as_index=False)[["Expenditure_INR", "Budget_Limit_INR", "Total_Usage"]].sum().sort_values("Expenditure_INR", ascending=False)
-            hbar_chart(sch_e, "er_school_spend", color=STD_GREEN, prefix="₹", export_df=sch_exp, export_name="eresources_expenditure_by_school")
+            panel_header("Cost-Per-Use (ROI) Analysis", "Cross-matched expenditure (Amount ₹) against Database Total_Usage")
+            cpu_df = build_cost_per_use_df(u_df, e_df)
+            if cpu_df.empty:
+                st.info("No records available to compute Cost-Per-Use.")
+            else:
+                cpu_disp = cpu_df.copy()
+                cpu_disp["Searches"] = cpu_disp["Searches"].astype(int)
+                cpu_disp["Downloads_Investigations"] = cpu_disp["Downloads_Investigations"].astype(int)
+                cpu_disp["Total_Usage"] = cpu_disp["Total_Usage"].astype(int)
+                cpu_disp["Amount (₹)"] = cpu_disp["Amount_INR"].map(fmt_inr)
+                cpu_disp["Cost / Use (₹)"] = cpu_disp["Cost_Per_Use_INR"].map(lambda x: fmt_inr(x, decimals=2) if x > 0 else "—")
+                cpu_disp["Cost / Download (₹)"] = cpu_disp["Cost_Per_Download_INR"].map(lambda x: fmt_inr(x, decimals=2) if x > 0 else "—")
+                cpu_disp = cpu_disp[[
+                    "Resource", "Category", "School_Name", "Searches", "Downloads_Investigations",
+                    "Total_Usage", "Amount (₹)", "Cost / Use (₹)", "Cost / Download (₹)"
+                ]]
+                show_df(cpu_disp, hide_index=True, height=320)
+                chart_export_button(cpu_df, "eresources_cost_per_use_roi", key="er_cpu_tbl", sheet_name="Cost_Per_Use")
+
+        # 2. Procurement & Payment Workflow Tracker
+        with st.container(border=True):
+            panel_header(
+                "E-Resource Procurement & Payment Tracker",
+                f"Indent → PO → Proforma/Tax Invoice → Payment Status → MOU/Agreement → Receipt ({n(len(e_df))} records)",
+            )
+            if e_df.empty:
+                st.info("No expenditure & procurement records in active selection.")
+            else:
+                exp_disp = format_expenditure_display(e_df)
+                exp_disp["Amount (₹)"] = exp_disp["Amount (₹)"].map(fmt_inr)
+                show_df(exp_disp, hide_index=True, height=380)
+                chart_export_button(format_expenditure_display(e_df), "eresources_procurement_tracker", key="er_proc_tbl", sheet_name="Procurement_Tracker")
+
+        # 3. Database Usage Log Table
+        with st.container(border=True):
+            panel_header("Database Usage Log", f"Detailed monthly usage metrics ({n(len(u_df))} records)")
+            if u_df.empty:
+                st.info("No database usage records in active selection.")
+            else:
+                usg_disp = format_usage_display(u_df)
+                show_df(usg_disp, hide_index=True, height=340)
+                chart_export_button(usg_disp, "eresources_database_usage_log", key="er_usg_tbl", sheet_name="Usage_Log")
 
 
 # =====================================================================
@@ -1513,13 +1979,14 @@ def admin_page():
     payload = get_er_data()
     store = _er_store()
     files = store.get("files", [])
-    df = payload["df"] if payload else pd.DataFrame()
+    u_df = payload["usage_df"] if payload else pd.DataFrame()
+    e_df = payload["exp_df"] if payload else pd.DataFrame()
 
     kpi_row(
         [
             ("Files in shared store", n(len(files)), "Google Drive folder" if DATA_SOURCE == "gdrive" else "Local folder", STD_BLUE),
-            ("E-resource records", n(len(df)), "Matched rows", STD_GREEN),
-            ("Total expenditure", fmt_inr(df["Expenditure_INR"].sum()) if not df.empty else "₹0", "All matched records", STD_ORANGE),
+            ("Usage / Spend rows", f"{n(len(u_df))} / {n(len(e_df))}", "Database usage / expenditure rows", STD_GREEN),
+            ("Total expenditure", fmt_inr(e_df["Amount_INR"].sum()) if not e_df.empty else "₹0", f"Total usage: {n(u_df['Total_Usage'].sum()) if not u_df.empty else 0}", STD_ORANGE),
             ("Last updated", last_updated_text().split(",")[0], last_updated_text().split(", ")[-1] if files else "", STD_PURPLE),
         ]
     )
@@ -1574,15 +2041,22 @@ def admin_page():
     with t_health:
         if payload and payload.get("skipped"):
             st.warning("Non-e-resource or skipped sheets/files in shared folder: " + ", ".join(payload["skipped"]))
-        if not df.empty:
-            show_df(df.head(50), hide_index=True)
+        st.markdown("**Database Usage Sample (top 30 rows)**")
+        if not u_df.empty:
+            show_df(format_usage_display(u_df.head(30)), hide_index=True)
         else:
-            st.info("No e-resource rows parsed yet.")
+            st.info("No database usage rows parsed yet.")
+
+        st.markdown("**E-Resource Expenditure & Procurement Sample (top 30 rows)**")
+        if not e_df.empty:
+            show_df(format_expenditure_display(e_df.head(30)), hide_index=True)
+        else:
+            st.info("No expenditure rows parsed yet.")
 
     with t_exp:
         st.download_button(
             "Download E-Resources Summary (.xlsx)",
-            data=build_er_export_workbook(df),
+            data=build_er_export_workbook(u_df, e_df),
             file_name="Alliance_Library_EResources_Summary.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             type="primary",
