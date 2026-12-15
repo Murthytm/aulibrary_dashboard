@@ -5,6 +5,13 @@ Google Jost, Alliance University brand accents, 3-zone sticky top navigation,
 flush left filter panel, sticky Applied filters bar, Indian Rupee (₹) formatting,
 native Light/Dark theme support, floating Page Up button, and full data exports.
 
+Tailored for Central Library Accession Register schema:
+Date, Accession No., School_Name, Item_Type, Author, Title, Edition,
+Year of Publication, Pages, Name of Publisher / Distributor, etc.,
+Place of Publication, Source, Invoice No., Invoice Date, Amount (Gross),
+Discount, Amount (Net), ISBN, Full Call Number, Collection Code,
+Withdrawal No. and Date, Remarks.
+
 Requires: streamlit>=1.36, plotly>=5.20, pandas>=2.2, openpyxl, Pillow
 Recommended: python-calamine (much faster Excel loading)
 """
@@ -795,71 +802,204 @@ STRETCH = {"width": "stretch"} if _NEW_WIDTH_API else {"use_container_width": Tr
 
 
 # =====================================================================
-# 2. ACQUISITION PARSING & PERIOD HELPERS
+# 2. ACCESSION REGISTER PARSING & PERIOD HELPERS
 # =====================================================================
+# Exact Excel schema:
+# Date | Accession No. | School_Name | Item_Type | Author | Title | Edition |
+# Year of Publication | Pages | Name of Publisher / Distributor, etc. |
+# Place of Publication | Source | Invoice No. | Invoice Date | Amount |
+# Discount | Amount | ISBN | Full Call Number | Collection Code |
+# Withdrawal No. and Date | Remarks
+
 ACQ_ALIASES = {
+    "Accession_No": ("accessionno", "accessionnumber", "accno", "accession"),
     "School_Name": ("schoolname", "school", "schoolinstitute", "institute", "institutename", "department", "dept"),
     "Item_Type": ("itemtype", "casetype", "materialtype", "acquisitiontype", "resourceformat", "type", "category"),
-    "Vendor_Publisher": ("vendor", "vendorname", "supplier", "publisher", "publishername", "source"),
-    "Subject_Area": ("subject", "subjectarea", "discipline", "stream", "programname", "program", "course"),
+    "Author": ("author", "authors", "editor", "creator"),
     "Title": ("title", "booktitle", "casename", "itemname", "publicationtitle", "name"),
+    "Edition": ("edition", "ed"),
+    "Year_of_Publication": ("yearofpublication", "pubyear", "publicationyear", "year"),
+    "Pages": ("pages", "pagination", "noofpages"),
+    "Publisher_Distributor": (
+        "nameofpublisherdistributoretc",
+        "nameofpublisherdistributor",
+        "publisherdistributor",
+        "publisher",
+        "publishername",
+        "distributor",
+        "vendor",
+        "vendorname",
+        "supplier",
+    ),
+    "Place_of_Publication": ("placeofpublication", "publicationplace", "place", "city"),
+    "Source": ("source", "acquisitionsource", "modeofacquisition", "procurementmode", "fundsource"),
+    "Invoice_No": ("invoiceno", "invoicenumber", "billno", "billnumber", "voucher"),
+    "ISBN": ("isbn", "isbn13", "isbn10", "issn"),
+    "Full_Call_Number": ("fullcallnumber", "callnumber", "callno", "classno"),
+    "Collection_Code": ("collectioncode", "collection", "ccode", "locationcode"),
+    "Withdrawal_Info": ("withdrawalnoanddate", "withdrawalno", "withdrawal", "weededinfo"),
+    "Remarks": ("remarks", "remark", "notes", "note"),
 }
 
 EXPENDITURE_KEYS = ("expenditure", "expenditureinr", "amount", "totalamount", "cost", "price", "inr", "totalcost", "value")
+DISCOUNT_KEYS = ("discount", "discountamount", "disc")
 QUANTITY_KEYS = ("quantity", "qty", "count", "copies", "noofcases", "cases", "items", "volume", "volumes")
-DATE_KEYS = ("date", "acquisitiondate", "podate", "orderdate", "purchasedate", "entrydate", "invoicedate")
+DATE_KEYS = ("date", "acquisitiondate", "accessiondate", "podate", "orderdate", "purchasedate", "entrydate")
+INVOICE_DATE_KEYS = ("invoicedate", "billdate")
 
 
 def _clean_col(s: pd.Series) -> pd.Series:
     out = s.fillna("Not specified").astype(str).str.strip()
-    return out.mask(out.str.lower().isin(["", "nan", "none", "-"]), "Not specified")
+    return out.mask(out.str.lower().isin(["", "nan", "none", "nat", "-", "nil"]), "Not specified")
 
 
 def _parse_numeric_series(s: pd.Series) -> pd.Series:
     cleaned = (
         s.astype(str)
         .str.replace("₹", "", regex=False)
+        .str.replace("Rs.", "", regex=False)
+        .str.replace("Rs", "", regex=False)
         .str.replace(",", "", regex=False)
         .str.strip()
     )
     return pd.to_numeric(cleaned, errors="coerce").fillna(0.0)
 
 
+def _norm_key(col_name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(col_name).lower())
+
+
+def _dedup_raw_columns(raw_cols) -> list[str]:
+    """Handle duplicate 'Amount' headers (first = Gross Amount, second = Net Amount)."""
+    seen: dict[str, int] = {}
+    unique_cols: list[str] = []
+    for c in raw_cols:
+        base = str(c).strip()
+        key = _norm_key(base)
+        count = seen.get(key, 0) + 1
+        seen[key] = count
+        if count == 1:
+            unique_cols.append(base)
+        else:
+            unique_cols.append(f"{base}__dup{count}")
+    return unique_cols
+
+
+def _ddc_broad_class(call_no: str) -> str:
+    if not call_no or call_no == "Not specified":
+        return "Unclassified"
+    m = re.search(r"\b(\d{3})(?:\.\d+)?\b", str(call_no))
+    if not m:
+        return "Other / Non-DDC"
+    hundreds = int(m.group(1)) // 100
+    ddc_map = {
+        0: "000 – Computer Science, Info & General",
+        1: "100 – Philosophy & Psychology",
+        2: "200 – Religion",
+        3: "300 – Social Sciences, Law & Management",
+        4: "400 – Language",
+        5: "500 – Pure Sciences & Mathematics",
+        6: "600 – Technology & Applied Sciences",
+        7: "700 – Arts & Recreation",
+        8: "800 – Literature",
+        9: "900 – History & Geography",
+    }
+    return ddc_map.get(hundreds, "Other / Non-DDC")
+
+
 def normalise_acquisition_df(df: pd.DataFrame) -> pd.DataFrame | None:
-    df = df.loc[:, ~df.columns.astype(str).str.startswith("Unnamed:")]
-    df.columns = [str(c).strip() for c in df.columns]
+    df = df.loc[:, ~df.columns.astype(str).str.startswith("Unnamed:")].copy()
     if df.empty:
         return None
 
-    col_lookup = {re.sub(r"[^a-z0-9]", "", c.lower()): c for c in df.columns}
+    df.columns = _dedup_raw_columns(df.columns)
 
-    has_acq_signal = any(k in col_lookup for k in (
-        EXPENDITURE_KEYS + QUANTITY_KEYS + ("vendor", "vendorname", "supplier", "publisher", "publishername", "casetype", "itemtype", "acquisitiondate", "podate")
+    # Map normalized header -> list of actual column names in appearance order
+    col_groups: dict[str, list[str]] = {}
+    for c in df.columns:
+        base_norm = _norm_key(re.sub(r"__dup\d+$", "", c))
+        col_groups.setdefault(base_norm, []).append(c)
+
+    has_acq_signal = any(k in col_groups for k in (
+        EXPENDITURE_KEYS + QUANTITY_KEYS + (
+            "accessionno", "accessionnumber", "invoiceno", "invoicedate",
+            "nameofpublisherdistributoretc", "publisher", "vendor",
+            "casetype", "itemtype", "fullcallnumber", "collectioncode",
+        )
     ))
-    has_student_cols = {"membershipstatus", "faceregistrationstatus"}.issubset(col_lookup.keys())
-    has_footfall_cols = {"footfall", "date"}.issubset(col_lookup.keys()) and "schoolname" in col_lookup
-    has_circ_cols = {"checkout", "checkin", "renewal"}.issubset(col_lookup.keys())
+    has_student_cols = {"membershipstatus", "faceregistrationstatus"}.issubset(col_groups.keys())
+    has_footfall_cols = {"footfall", "date"}.issubset(col_groups.keys()) and "schoolname" in col_groups
+    has_circ_cols = {"checkout", "checkin", "renewal"}.issubset(col_groups.keys())
     if has_student_cols or has_footfall_cols or has_circ_cols or not has_acq_signal:
         return None
 
-    out = df.copy()
+    out = pd.DataFrame(index=df.index)
+
+    # 1. Text / descriptive fields
     for target, aliases in ACQ_ALIASES.items():
-        if target not in out.columns:
-            match = next((col_lookup[a] for a in aliases if a in col_lookup), None)
-            out[target] = _clean_col(out[match]) if match else "Not specified"
-        else:
-            out[target] = _clean_col(out[target])
+        match = next((col_groups[a][0] for a in aliases if a in col_groups), None)
+        out[target] = _clean_col(df[match]) if match else "Not specified"
 
-    exp_col = next((col_lookup[k] for k in EXPENDITURE_KEYS if k in col_lookup), None)
-    qty_col = next((col_lookup[k] for k in QUANTITY_KEYS if k in col_lookup), None)
-    date_col = next((col_lookup[k] for k in DATE_KEYS if k in col_lookup), None)
+    # Clean Year of Publication (e.g., 2024.0 -> 2024)
+    out["Year_of_Publication"] = (
+        out["Year_of_Publication"]
+        .str.replace(r"\.0$", "", regex=True)
+        .str.strip()
+    )
 
-    out["Expenditure_INR"] = _parse_numeric_series(out[exp_col]) if exp_col else 0.0
-    out["Items_Count"] = _parse_numeric_series(out[qty_col]) if qty_col else 1.0
-    if qty_col is None:
+    # 2. Financial columns: Gross Amount, Discount, Net Amount (Expenditure_INR)
+    # In your register: [..., Invoice Date, Amount (Gross), Discount, Amount (Net), ...]
+    amount_cols = col_groups.get("amount", [])
+    disc_col = next((col_groups[k][0] for k in DISCOUNT_KEYS if k in col_groups), None)
+
+    if len(amount_cols) >= 2:
+        gross_series = _parse_numeric_series(df[amount_cols[0]])
+        net_series = _parse_numeric_series(df[amount_cols[-1]])
+        disc_series = _parse_numeric_series(df[disc_col]) if disc_col else (gross_series - net_series).clip(lower=0.0)
+        # Fallback if net column is blank on rows where gross is populated
+        net_series = net_series.where(net_series > 0, (gross_series - disc_series).clip(lower=0.0))
+    else:
+        exp_col = next((col_groups[k][0] for k in EXPENDITURE_KEYS if k in col_groups), None)
+        raw_amt = _parse_numeric_series(df[exp_col]) if exp_col else pd.Series(0.0, index=df.index)
+        disc_series = _parse_numeric_series(df[disc_col]) if disc_col else pd.Series(0.0, index=df.index)
+        gross_series = raw_amt
+        net_series = (raw_amt - disc_series).clip(lower=0.0) if disc_col else raw_amt
+
+    out["Gross_Amount_INR"] = gross_series
+    out["Discount_INR"] = disc_series
+    out["Expenditure_INR"] = net_series
+
+    # 3. Quantity (1 accession row = 1 volume/unit unless explicit Quantity column exists)
+    qty_col = next((col_groups[k][0] for k in QUANTITY_KEYS if k in col_groups), None)
+    if qty_col:
+        qty_vals = _parse_numeric_series(df[qty_col])
+        out["Items_Count"] = qty_vals.where(qty_vals > 0, 1.0)
+    else:
         out["Items_Count"] = 1.0
-    out["Date"] = pd.to_datetime(out[date_col], errors="coerce") if date_col else pd.NaT
 
+    # 4. Accession Date & Invoice Date
+    date_col = next((col_groups[k][0] for k in DATE_KEYS if k in col_groups), None)
+    inv_date_col = next((col_groups[k][0] for k in INVOICE_DATE_KEYS if k in col_groups), None)
+
+    out["Date"] = pd.to_datetime(df[date_col], errors="coerce", dayfirst=True) if date_col else pd.NaT
+    out["Invoice_Date"] = pd.to_datetime(df[inv_date_col], errors="coerce", dayfirst=True) if inv_date_col else pd.NaT
+    # Fallback to Invoice_Date if Accession Date is missing on a row
+    out["Date"] = out["Date"].fillna(out["Invoice_Date"])
+
+    # 5. Derived library classifications
+    out["DDC_Broad_Class"] = out["Full_Call_Number"].map(_ddc_broad_class)
+    out["Stock_Status"] = out["Withdrawal_Info"].apply(
+        lambda x: "Withdrawn" if x != "Not specified" else "Active Collection"
+    )
+
+    # Drop completely empty trailing rows (no accession no, no title, and zero amount)
+    valid_mask = ~(
+        (out["Accession_No"] == "Not specified")
+        & (out["Title"] == "Not specified")
+        & (out["Expenditure_INR"] == 0)
+        & (out["Gross_Amount_INR"] == 0)
+    )
+    out = out.loc[valid_mask].reset_index(drop=True)
     return out
 
 
@@ -960,6 +1100,8 @@ def reset_filters() -> None:
     for k in list(st.session_state.keys()):
         if str(k).startswith("acq_chk|"):
             st.session_state[k] = False
+    if "acq_search_query" in st.session_state:
+        st.session_state["acq_search_query"] = ""
 
 
 def set_group(group: str, options: list, value: bool) -> None:
@@ -1140,6 +1282,17 @@ def _iso_ts(s: str) -> float:
     return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
 
 
+FILTER_COLUMNS = (
+    "School_Name",
+    "Item_Type",
+    "Publisher_Distributor",
+    "Source",
+    "Collection_Code",
+    "DDC_Broad_Class",
+    "Stock_Status",
+)
+
+
 def prepare_acq_data(parsed: dict) -> dict:
     df = enrich_acquisition_periods(parsed["acquisitions"])
     years_map = {}
@@ -1150,7 +1303,7 @@ def prepare_acq_data(parsed: dict) -> dict:
             vals = []
         years_map[col] = vals
     options_map = {}
-    for col in ("School_Name", "Item_Type", "Vendor_Publisher", "Subject_Area"):
+    for col in FILTER_COLUMNS:
         if not df.empty and col in df.columns:
             options_map[col] = sorted(df[col].dropna().astype(str).unique())
         else:
@@ -1159,7 +1312,7 @@ def prepare_acq_data(parsed: dict) -> dict:
 
 
 @st.cache_resource
-def _acq_store(scope: str = "acquisition_shared_drive", version: int = 2) -> dict:
+def _acq_store(scope: str = "acquisition_shared_drive", version: int = 3) -> dict:
     return {"data": None, "signature": None, "files": [], "checked": 0.0, "error": None}
 
 
@@ -1239,24 +1392,72 @@ def save_uploads(uploads) -> tuple:
     return saved, rejected
 
 
+def format_register_display(df: pd.DataFrame) -> pd.DataFrame:
+    """Format DataFrame back into clean accession register column names for UI & exports."""
+    if df.empty:
+        return pd.DataFrame()
+    out = pd.DataFrame()
+    out["Date"] = df["Date"].dt.strftime("%d-%b-%Y").fillna("—")
+    out["Accession No."] = df["Accession_No"]
+    out["School_Name"] = df["School_Name"]
+    out["Item_Type"] = df["Item_Type"]
+    out["Author"] = df["Author"]
+    out["Title"] = df["Title"]
+    out["Edition"] = df["Edition"]
+    out["Year of Publication"] = df["Year_of_Publication"]
+    out["Pages"] = df["Pages"]
+    out["Publisher / Distributor"] = df["Publisher_Distributor"]
+    out["Place of Publication"] = df["Place_of_Publication"]
+    out["Source"] = df["Source"]
+    out["Invoice No."] = df["Invoice_No"]
+    out["Invoice Date"] = df["Invoice_Date"].dt.strftime("%d-%b-%Y").fillna("—")
+    out["Gross Amount (₹)"] = df["Gross_Amount_INR"]
+    out["Discount (₹)"] = df["Discount_INR"]
+    out["Net Amount (₹)"] = df["Expenditure_INR"]
+    out["ISBN"] = df["ISBN"]
+    out["Full Call Number"] = df["Full_Call_Number"]
+    out["Collection Code"] = df["Collection_Code"]
+    out["Withdrawal No. and Date"] = df["Withdrawal_Info"]
+    out["Remarks"] = df["Remarks"]
+    return out
+
+
 def build_acq_export_workbook(df: pd.DataFrame) -> bytes:
     buf = BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         if df.empty:
             pd.DataFrame({"Note": ["No acquisition data available"]}).to_excel(writer, index=False, sheet_name="Empty")
             return buf.getvalue()
-        df.groupby("School_Name", as_index=False)[["Items_Count", "Expenditure_INR"]].sum().sort_values(
+
+        df.groupby("School_Name", as_index=False)[["Items_Count", "Gross_Amount_INR", "Discount_INR", "Expenditure_INR"]].sum().sort_values(
             "Expenditure_INR", ascending=False
         ).to_excel(writer, index=False, sheet_name="By_School")
-        df.groupby("Vendor_Publisher", as_index=False)[["Items_Count", "Expenditure_INR"]].sum().sort_values(
+
+        df.groupby("Publisher_Distributor", as_index=False)[["Items_Count", "Gross_Amount_INR", "Discount_INR", "Expenditure_INR"]].sum().sort_values(
             "Expenditure_INR", ascending=False
-        ).to_excel(writer, index=False, sheet_name="By_Vendor_Publisher")
-        df.groupby("Item_Type", as_index=False)[["Items_Count", "Expenditure_INR"]].sum().sort_values(
+        ).to_excel(writer, index=False, sheet_name="By_Publisher_Vendor")
+
+        df.groupby("Item_Type", as_index=False)[["Items_Count", "Gross_Amount_INR", "Discount_INR", "Expenditure_INR"]].sum().sort_values(
             "Expenditure_INR", ascending=False
         ).to_excel(writer, index=False, sheet_name="By_Item_Type")
-        df.groupby(["School_Name", "Item_Type", "Vendor_Publisher"], as_index=False)[
-            ["Items_Count", "Expenditure_INR"]
-        ].sum().sort_values("Expenditure_INR", ascending=False).to_excel(writer, index=False, sheet_name="Detailed_Summary")
+
+        df.groupby("Source", as_index=False)[["Items_Count", "Gross_Amount_INR", "Discount_INR", "Expenditure_INR"]].sum().sort_values(
+            "Expenditure_INR", ascending=False
+        ).to_excel(writer, index=False, sheet_name="By_Source")
+
+        df.groupby("Collection_Code", as_index=False)[["Items_Count", "Gross_Amount_INR", "Discount_INR", "Expenditure_INR"]].sum().sort_values(
+            "Expenditure_INR", ascending=False
+        ).to_excel(writer, index=False, sheet_name="By_Collection_Code")
+
+        df.groupby(["Invoice_No", "Publisher_Distributor", "Source"], as_index=False).agg(
+            Invoice_Date=("Invoice_Date", "first"),
+            Items_Count=("Items_Count", "sum"),
+            Gross_Amount_INR=("Gross_Amount_INR", "sum"),
+            Discount_INR=("Discount_INR", "sum"),
+            Net_Expenditure_INR=("Expenditure_INR", "sum"),
+        ).sort_values("Net_Expenditure_INR", ascending=False).to_excel(writer, index=False, sheet_name="By_Invoice")
+
+        format_register_display(df).to_excel(writer, index=False, sheet_name="Full_Accession_Register")
     return buf.getvalue()
 
 
@@ -1296,6 +1497,12 @@ def dashboard_page():
     st.sidebar.caption("Nothing ticked means all.")
     st.sidebar.toggle("Show data labels", value=True, key="acq_show_labels")
 
+    search_q = st.sidebar.text_input(
+        "Quick search",
+        placeholder="Accession No., Title, Author, ISBN, Invoice…",
+        key="acq_search_query",
+    ).strip()
+
     with st.sidebar.expander("Year type", expanded=False):
         cycle = st.radio("Year type", list(CYCLES), key="acq_year_type", label_visibility="collapsed")
     cycle_col = CYCLES[cycle][0]
@@ -1319,9 +1526,12 @@ def dashboard_page():
     picks = {}
     for col, label, grp in [
         ("School_Name", "School / Institute", "school"),
-        ("Item_Type", "Item / Case Type", "item_type"),
-        ("Vendor_Publisher", "Vendor / Publisher", "vendor"),
-        ("Subject_Area", "Subject / Program", "subject"),
+        ("Item_Type", "Item Type", "item_type"),
+        ("Publisher_Distributor", "Publisher / Distributor", "publisher"),
+        ("Source", "Acquisition Source", "source"),
+        ("Collection_Code", "Collection Code", "collection"),
+        ("DDC_Broad_Class", "Subject Class (DDC)", "ddc"),
+        ("Stock_Status", "Stock Status", "status"),
     ]:
         opts = payload["options"].get(col, [])
         if opts:
@@ -1329,19 +1539,32 @@ def dashboard_page():
             if picks[col]:
                 df = df[df[col].isin(picks[col])]
 
+    if search_q:
+        q_low = search_q.lower()
+        search_cols = ["Accession_No", "Title", "Author", "ISBN", "Invoice_No", "Full_Call_Number", "Publisher_Distributor"]
+        mask = pd.Series(False, index=df.index)
+        for sc in search_cols:
+            if sc in df.columns:
+                mask = mask | df[sc].astype(str).str.lower().str.contains(re.escape(q_low), na=False)
+        df = df[mask]
+
     st.sidebar.button("Reset filters", on_click=reset_filters, **STRETCH)
     st.sidebar.divider()
     st.sidebar.caption(f"Last updated: {last_updated_text()}")
     st.sidebar.page_link(ADMIN_PAGE, label="Administrator login")
 
     active_filters = [
+        ("Search", [search_q] if search_q else []),
         (cycle_name, selected_years),
         ("Quarter", selected_quarters),
         ("Month", selected_months),
         ("School", picks.get("School_Name", [])),
-        ("Item / Case Type", picks.get("Item_Type", [])),
-        ("Vendor / Publisher", picks.get("Vendor_Publisher", [])),
-        ("Subject / Program", picks.get("Subject_Area", [])),
+        ("Item Type", picks.get("Item_Type", [])),
+        ("Publisher / Distributor", picks.get("Publisher_Distributor", [])),
+        ("Source", picks.get("Source", [])),
+        ("Collection Code", picks.get("Collection_Code", [])),
+        ("DDC Class", picks.get("DDC_Broad_Class", [])),
+        ("Status", picks.get("Stock_Status", [])),
     ]
     render_sticky_filter_bar(st.empty(), active_filters)
 
@@ -1349,38 +1572,43 @@ def dashboard_page():
         st.info("No acquisition records match the active filter selection.")
         return
 
-    total_exp = float(df["Expenditure_INR"].sum())
+    total_net = float(df["Expenditure_INR"].sum())
+    total_gross = float(df["Gross_Amount_INR"].sum())
+    total_disc = float(df["Discount_INR"].sum())
+    disc_pct = (total_disc / total_gross * 100) if total_gross > 0 else 0.0
     total_items = float(df["Items_Count"].sum())
-    avg_cost = (total_exp / total_items) if total_items > 0 else 0.0
-    vendor_count = df.loc[df["Vendor_Publisher"] != "Not specified", "Vendor_Publisher"].nunique()
+    unique_titles = df.loc[df["Title"] != "Not specified", "Title"].nunique()
+    avg_cost = (total_net / total_items) if total_items > 0 else 0.0
+    pub_count = df.loc[df["Publisher_Distributor"] != "Not specified", "Publisher_Distributor"].nunique()
+    inv_count = df.loc[df["Invoice_No"] != "Not specified", "Invoice_No"].nunique()
 
     kpi_row(
         [
-            ("Total expenditure", fmt_inr(total_exp), "Total acquisition spend in ₹", STD_BLUE),
-            ("Total items acquired", n(total_items), "Books, cases & procured units", STD_GREEN),
-            ("Avg. cost per item", fmt_inr(avg_cost), "Expenditure ÷ items count", STD_ORANGE),
-            ("Vendors / publishers", n(vendor_count), "Active suppliers in selection", STD_PURPLE),
+            ("Net expenditure", fmt_inr(total_net), f"Gross {fmt_inr(total_gross)} · Avg {fmt_inr(avg_cost)}/vol", STD_BLUE),
+            ("Total discount saved", fmt_inr(total_disc), f"{disc_pct:.1f}% effective discount on gross", STD_TEAL),
+            ("Volumes acquired", n(total_items), f"{n(unique_titles)} unique titles accessioned", STD_GREEN),
+            ("Publishers & invoices", f"{n(pub_count)} / {n(inv_count)}", "Distinct suppliers / billed invoices", STD_PURPLE),
         ]
     )
     st.write("")
 
-    views = ["Overview", "By School & Subject", "By Vendor & Type"]
+    views = ["Overview", "By School & Subject (DDC)", "By Publisher, Source & Collection", "Accession Register & Invoices"]
     view = st.radio("View", views, horizontal=True, key="acq_view", label_visibility="collapsed")
 
     if view == views[0]:
         insights = []
-        if total_exp > 0 and "School_Name" in df.columns:
+        if total_net > 0 and "School_Name" in df.columns:
             s_top = df.groupby("School_Name")["Expenditure_INR"].sum().sort_values(ascending=False)
             if not s_top.empty and s_top.iloc[0] > 0:
-                insights.append(("Top spending school", str(s_top.index[0]), f"{s_top.iloc[0] / total_exp * 100:.1f}% · {fmt_inr(s_top.iloc[0])}"))
-        if total_exp > 0 and "Vendor_Publisher" in df.columns:
-            v_top = df[df["Vendor_Publisher"] != "Not specified"].groupby("Vendor_Publisher")["Expenditure_INR"].sum().sort_values(ascending=False)
+                insights.append(("Top spending school", str(s_top.index[0]), f"{s_top.iloc[0] / total_net * 100:.1f}% · {fmt_inr(s_top.iloc[0])}"))
+        if total_net > 0 and "Publisher_Distributor" in df.columns:
+            v_top = df[df["Publisher_Distributor"] != "Not specified"].groupby("Publisher_Distributor")["Expenditure_INR"].sum().sort_values(ascending=False)
             if not v_top.empty and v_top.iloc[0] > 0:
-                insights.append(("Leading vendor / publisher", str(v_top.index[0]), fmt_inr(v_top.iloc[0])))
-        if total_exp > 0 and "Item_Type" in df.columns:
+                insights.append(("Leading publisher / vendor", str(v_top.index[0]), fmt_inr(v_top.iloc[0])))
+        if total_net > 0 and "Item_Type" in df.columns:
             t_top = df.groupby("Item_Type")["Expenditure_INR"].sum().sort_values(ascending=False)
             if not t_top.empty and t_top.iloc[0] > 0:
-                insights.append(("Primary item type", str(t_top.index[0]), f"{t_top.iloc[0] / total_exp * 100:.1f}% of spend"))
+                insights.append(("Primary item type", str(t_top.index[0]), f"{t_top.iloc[0] / total_net * 100:.1f}% of net spend"))
         if df["Date"].notna().any():
             m_exp = df.dropna(subset=["Date"]).groupby(df.loc[df["Date"].notna(), "Date"].dt.strftime("%b"))["Expenditure_INR"].sum()
             if not m_exp.empty and m_exp.max() > 0:
@@ -1393,41 +1621,45 @@ def dashboard_page():
             st.write("")
 
         with st.container(border=True):
-            panel_header("Monthly expenditure vs. items acquired", f"Spend in ₹ (bars) against item count (line) — {cycle_name.lower()} order")
+            panel_header("Monthly net expenditure vs. volumes accessioned", f"Net spend in ₹ (bars) against volume count (line) — {cycle_name.lower()} order")
             if not df["Date"].notna().any():
                 st.info("Date column not present in acquisition records; monthly trend requires dates.")
             else:
                 d_valid = df.dropna(subset=["Date"]).copy()
                 d_valid["_m"] = d_valid["Date"].dt.strftime("%b")
                 m_spend = d_valid.groupby("_m")["Expenditure_INR"].sum().reindex(months, fill_value=0)
+                m_gross = d_valid.groupby("_m")["Gross_Amount_INR"].sum().reindex(months, fill_value=0)
+                m_disc = d_valid.groupby("_m")["Discount_INR"].sum().reindex(months, fill_value=0)
                 m_cnt = d_valid.groupby("_m")["Items_Count"].sum().reindex(months, fill_value=0)
 
                 fig = make_subplots(specs=[[{"secondary_y": True}]])
                 fig.add_bar(
-                    x=months, y=m_spend.values, name="Expenditure (₹)", marker_color=STD_BLUE, opacity=0.9,
-                    hovertemplate="<b>%{x}</b><br>Expenditure: ₹%{y:,.0f}<extra></extra>",
+                    x=months, y=m_spend.values, name="Net Expenditure (₹)", marker_color=STD_BLUE, opacity=0.9,
+                    hovertemplate="<b>%{x}</b><br>Net Expenditure: ₹%{y:,.0f}<extra></extra>",
                     **bar_labels(m_spend.values, position="inside", angle=-90, prefix="₹"),
                 )
                 fig.add_trace(
                     go.Scatter(
-                        x=months, y=m_cnt.values, name="Items Acquired",
+                        x=months, y=m_cnt.values, name="Volumes Accessioned",
                         line=dict(color=STD_ORANGE, width=3), marker=dict(size=8),
-                        hovertemplate="<b>%{x}</b><br>Items: %{y:,.0f}<extra></extra>",
+                        hovertemplate="<b>%{x}</b><br>Volumes: %{y:,.0f}<extra></extra>",
                         cliponaxis=False, **line_labels(m_cnt.values),
                     ),
                     secondary_y=True,
                 )
                 style_fig(fig, 430)
-                fig.update_yaxes(title_text="Expenditure (₹)", secondary_y=False, rangemode="tozero")
-                fig.update_yaxes(title_text="Items Acquired", secondary_y=True, showgrid=False, rangemode="tozero")
+                fig.update_yaxes(title_text="Net Expenditure (₹)", secondary_y=False, rangemode="tozero")
+                fig.update_yaxes(title_text="Volumes Accessioned", secondary_y=True, showgrid=False, rangemode="tozero")
                 top_s = float(m_spend.max()) or 1.0
                 top_c = float(m_cnt.max()) or 1.0
                 fig.update_yaxes(secondary_y=False, range=[0, top_s * 1.9], tickvals=[top_s * i / 4 for i in range(5)], tickformat="~s")
                 fig.update_yaxes(secondary_y=True, range=[-top_c * 1.1, top_c * 1.2], tickvals=[top_c * i / 4 for i in range(5)], tickformat="~s")
                 m_exp_df = pd.DataFrame({
                     "Month": months,
-                    "Expenditure_INR": m_spend.values,
-                    "Items_Acquired": m_cnt.values,
+                    "Gross_Amount_INR": m_gross.values,
+                    "Discount_INR": m_disc.values,
+                    "Net_Expenditure_INR": m_spend.values,
+                    "Volumes_Accessioned": m_cnt.values,
                 })
                 show_chart(fig, "acq_monthly_trend", export_df=m_exp_df, export_name="acquisitions_monthly_trend")
 
@@ -1435,32 +1667,118 @@ def dashboard_page():
         col_l, col_r = st.columns(2)
         with col_l:
             with st.container(border=True):
-                panel_header("Expenditure (₹) by school_name", "Sorted by total spend in ₹")
+                panel_header("Net expenditure (₹) by School_Name", "Sorted by total net spend in ₹")
                 s_spend = df.groupby("School_Name")["Expenditure_INR"].sum().sort_values(ascending=False)
-                s_exp_df = df.groupby("School_Name", as_index=False)[["Items_Count", "Expenditure_INR"]].sum().sort_values("Expenditure_INR", ascending=False)
+                s_exp_df = df.groupby("School_Name", as_index=False)[
+                    ["Items_Count", "Gross_Amount_INR", "Discount_INR", "Expenditure_INR"]
+                ].sum().sort_values("Expenditure_INR", ascending=False)
                 hbar_chart(s_spend, "acq_school_spend", color=STD_BLUE, prefix="₹", export_df=s_exp_df, export_name="acquisitions_by_school")
         with col_r:
             with st.container(border=True):
-                panel_header("Expenditure (₹) by subject / program", "Top 15 subjects / programs")
-                subj_spend = df.groupby("Subject_Area")["Expenditure_INR"].sum().sort_values(ascending=False)
-                subj_exp_df = df.groupby("Subject_Area", as_index=False)[["Items_Count", "Expenditure_INR"]].sum().sort_values("Expenditure_INR", ascending=False)
-                hbar_chart(subj_spend, "acq_subject_spend", color=STD_GREEN, prefix="₹", export_df=subj_exp_df, export_name="acquisitions_by_subject")
+                panel_header("Net expenditure (₹) by Subject Class (DDC)", "Derived from Full Call Number")
+                ddc_spend = df.groupby("DDC_Broad_Class")["Expenditure_INR"].sum().sort_values(ascending=False)
+                ddc_exp_df = df.groupby("DDC_Broad_Class", as_index=False)[
+                    ["Items_Count", "Gross_Amount_INR", "Discount_INR", "Expenditure_INR"]
+                ].sum().sort_values("Expenditure_INR", ascending=False)
+                hbar_chart(ddc_spend, "acq_ddc_spend", color=STD_GREEN, prefix="₹", export_df=ddc_exp_df, export_name="acquisitions_by_ddc_subject")
+
+        with st.container(border=True):
+            panel_header("Volumes acquired by Publication Year", "Distribution by Year of Publication (top 15 recent years)")
+            pub_yr = (
+                df[df["Year_of_Publication"] != "Not specified"]
+                .groupby("Year_of_Publication")["Items_Count"]
+                .sum()
+                .sort_index(ascending=False)
+                .head(15)
+                .sort_index(ascending=True)
+            )
+            if not pub_yr.empty:
+                pub_yr_df = (
+                    df.groupby("Year_of_Publication", as_index=False)[["Items_Count", "Expenditure_INR"]]
+                    .sum()
+                    .sort_values("Year_of_Publication", ascending=False)
+                )
+                column_chart(pub_yr.index, pub_yr.values, "acq_pub_year_col", height=310, color=STD_TEAL,
+                             y_title="Volumes", export_df=pub_yr_df, export_name="acquisitions_by_pub_year")
+            else:
+                st.info("Year of Publication values not available in active selection.")
 
     if view == views[2]:
         col_l, col_r = st.columns([3, 2])
         with col_l:
             with st.container(border=True):
-                panel_header("Expenditure (₹) by vendor / publisher", "Top 15 vendors / publishers")
-                v_spend = df.groupby("Vendor_Publisher")["Expenditure_INR"].sum().sort_values(ascending=False)
-                v_exp_df = df.groupby("Vendor_Publisher", as_index=False)[["Items_Count", "Expenditure_INR"]].sum().sort_values("Expenditure_INR", ascending=False)
-                hbar_chart(v_spend, "acq_vendor_spend", color=STD_PURPLE, prefix="₹", export_df=v_exp_df, export_name="acquisitions_by_vendor_publisher")
+                panel_header("Net expenditure (₹) by Publisher / Distributor", "Top 15 suppliers by net spend")
+                v_spend = df.groupby("Publisher_Distributor")["Expenditure_INR"].sum().sort_values(ascending=False)
+                v_exp_df = df.groupby("Publisher_Distributor", as_index=False)[
+                    ["Items_Count", "Gross_Amount_INR", "Discount_INR", "Expenditure_INR"]
+                ].sum().sort_values("Expenditure_INR", ascending=False)
+                hbar_chart(v_spend, "acq_vendor_spend", color=STD_PURPLE, prefix="₹", export_df=v_exp_df, export_name="acquisitions_by_publisher_distributor")
         with col_r:
             with st.container(border=True):
-                panel_header("Share by item / case type", "Expenditure (₹) share across types")
+                panel_header("Share by Item_Type", "Net expenditure (₹) share across material types")
                 t_spend = df.groupby("Item_Type")["Expenditure_INR"].sum().sort_values(ascending=False)
-                t_exp_df = df.groupby("Item_Type", as_index=False)[["Items_Count", "Expenditure_INR"]].sum().sort_values("Expenditure_INR", ascending=False)
+                t_exp_df = df.groupby("Item_Type", as_index=False)[
+                    ["Items_Count", "Gross_Amount_INR", "Discount_INR", "Expenditure_INR"]
+                ].sum().sort_values("Expenditure_INR", ascending=False)
                 donut_chart(t_spend.index, t_spend.values, "acq_type_donut", center_text=fmt_inr(t_spend.sum()),
                             prefix="₹", export_df=t_exp_df, export_name="acquisitions_by_item_type")
+
+        col_b1, col_b2 = st.columns(2)
+        with col_b1:
+            with st.container(border=True):
+                panel_header("Acquisition Source breakdown", "Purchase, Gift/Donation, Specimen, etc.")
+                src_spend = df.groupby("Source")["Expenditure_INR"].sum().sort_values(ascending=False)
+                src_exp_df = df.groupby("Source", as_index=False)[
+                    ["Items_Count", "Gross_Amount_INR", "Discount_INR", "Expenditure_INR"]
+                ].sum().sort_values("Expenditure_INR", ascending=False)
+                donut_chart(src_spend.index, src_spend.values, "acq_source_donut", center_text=n(df["Items_Count"].sum()) + " vols",
+                            prefix="₹", export_df=src_exp_df, export_name="acquisitions_by_source")
+        with col_b2:
+            with st.container(border=True):
+                panel_header("Volumes by Collection Code", "General, Reference, Textbook, Book Bank, etc.")
+                cc_cnt = df.groupby("Collection_Code")["Items_Count"].sum().sort_values(ascending=False)
+                cc_exp_df = df.groupby("Collection_Code", as_index=False)[
+                    ["Items_Count", "Gross_Amount_INR", "Discount_INR", "Expenditure_INR"]
+                ].sum().sort_values("Items_Count", ascending=False)
+                hbar_chart(cc_cnt, "acq_collection_code", color=STD_ORANGE, export_df=cc_exp_df, export_name="acquisitions_by_collection_code")
+
+    if view == views[3]:
+        with st.container(border=True):
+            panel_header("Invoice summary", "Consolidated billing by Invoice No., Publisher / Distributor, and Source")
+            inv_df = (
+                df[df["Invoice_No"] != "Not specified"]
+                .groupby(["Invoice_No", "Publisher_Distributor", "Source"], as_index=False)
+                .agg(
+                    Invoice_Date=("Invoice_Date", "first"),
+                    Volumes=("Items_Count", "sum"),
+                    Gross_INR=("Gross_Amount_INR", "sum"),
+                    Discount_INR=("Discount_INR", "sum"),
+                    Net_INR=("Expenditure_INR", "sum"),
+                )
+                .sort_values("Net_INR", ascending=False)
+            )
+            if inv_df.empty:
+                st.info("No Invoice No. entries found in the selected records.")
+            else:
+                inv_disp = inv_df.copy()
+                inv_disp["Invoice Date"] = inv_disp["Invoice_Date"].dt.strftime("%d-%b-%Y").fillna("—")
+                inv_disp["Volumes"] = inv_disp["Volumes"].astype(int)
+                inv_disp["Gross Amount"] = inv_disp["Gross_INR"].map(fmt_inr)
+                inv_disp["Discount"] = inv_disp["Discount_INR"].map(fmt_inr)
+                inv_disp["Net Amount"] = inv_disp["Net_INR"].map(fmt_inr)
+                inv_disp = inv_disp.rename(columns={
+                    "Invoice_No": "Invoice No.",
+                    "Publisher_Distributor": "Publisher / Distributor",
+                })[["Invoice No.", "Invoice Date", "Publisher / Distributor", "Source", "Volumes", "Gross Amount", "Discount", "Net Amount"]]
+                show_df(inv_disp, hide_index=True, height=300)
+                chart_export_button(inv_df.drop(columns=["Invoice_Date"]).assign(Invoice_Date=inv_disp["Invoice Date"]),
+                                    "acquisitions_invoice_summary", key="acq_inv_tbl", sheet_name="Invoices")
+
+        with st.container(border=True):
+            panel_header("Filtered Accession Register", f"Showing {n(len(df))} matching accession entries")
+            reg_df = format_register_display(df)
+            show_df(reg_df, hide_index=True, height=440)
+            chart_export_button(reg_df, "filtered_accession_register", key="acq_reg_tbl", sheet_name="Accession_Register")
 
 
 # =====================================================================
@@ -1506,8 +1824,8 @@ def admin_page():
     kpi_row(
         [
             ("Files in shared store", n(len(files)), "Google Drive folder" if DATA_SOURCE == "gdrive" else "Local folder", STD_BLUE),
-            ("Acquisition records", n(len(df)), "Matched rows", STD_GREEN),
-            ("Total expenditure", fmt_inr(df["Expenditure_INR"].sum()) if not df.empty else "₹0", "All matched records", STD_ORANGE),
+            ("Accession records", n(len(df)), "Matched rows", STD_GREEN),
+            ("Net expenditure", fmt_inr(df["Expenditure_INR"].sum()) if not df.empty else "₹0", f"Discount: {fmt_inr(df['Discount_INR'].sum())}" if not df.empty else "₹0", STD_ORANGE),
             ("Last updated", last_updated_text().split(",")[0], last_updated_text().split(", ")[-1] if files else "", STD_PURPLE),
         ]
     )
@@ -1563,7 +1881,7 @@ def admin_page():
         if payload and payload.get("skipped"):
             st.warning("Non-acquisition or skipped sheets/files in shared folder: " + ", ".join(payload["skipped"]))
         if not df.empty:
-            show_df(df.head(50), hide_index=True)
+            show_df(format_register_display(df.head(50)), hide_index=True)
         else:
             st.info("No acquisition rows parsed yet.")
 
